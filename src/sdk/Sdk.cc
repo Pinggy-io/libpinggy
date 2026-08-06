@@ -162,21 +162,12 @@ Sdk::Start(bool block)
 }
 
 bool PINGGY_ATTRIBUTE_FUNC
-Sdk::Stop()
+Sdk::Stop(bool block)
 {
-    auto lock = LockIfDifferentThread();
-    if (state >= SdkState::Stopped)
-        return false;
+    if (!block)
+        return stopWithLock();
 
-    if (state >= SdkState::SessionInitiated && state < SdkState::Stopped) {
-        if (session) {
-            session->End("Connection close");
-        }
-    }
-
-    disconnectionReason = "Stopped by user";
-    state = SdkState::Stopped;
-    return true;
+    auto ret = stopWithLock(); //TODO: handle the blocking stop.
 }
 
 bool PINGGY_LIFE_CYCLE_FUNC
@@ -1159,6 +1150,24 @@ Sdk::resumeWithLock(tString funcName, tInt32 timeout)
     auto ret = pollController->PollOnce(timeout);
     auto success = (ret < 0 && app_get_errno() != EINTR ? false : true);
     return success;
+}
+
+bool
+Sdk::stopWithLock()
+{
+    auto lock = LockIfDifferentThread();
+    if (state >= SdkState::Stopped)
+        return false;
+
+    if (state >= SdkState::SessionInitiated && state < SdkState::Stopped) {
+        if (session) {
+            session->End("Connection close");
+        }
+    }
+
+    disconnectionReason = "Stopped by user";
+    state = SdkState::Stopped;
+    return true;
 }
 
 void

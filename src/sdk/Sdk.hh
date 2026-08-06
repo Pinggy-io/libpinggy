@@ -128,7 +128,7 @@ public:
     Start(bool block = true);
 
     bool
-    Stop();
+    Stop(bool block = false);
 
     bool
     ResumeTunnel(tInt32 timeout = -1);
@@ -332,6 +332,9 @@ private:
 
     bool
     resumeWithLock(tString funcName, tInt32 timeout);
+
+    bool
+    stopWithLock();
 
     void
     setupLocalChannelNGetData(port_t port, tString tag);
