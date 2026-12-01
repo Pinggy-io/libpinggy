@@ -202,14 +202,16 @@ netConnBioPuts(BIO *bio, const char *str)
 BIO *
 netConnBioNewBio(NetworkConnectionPtr netConn)
 {
-    BIO_METHOD *bio_method = BIO_meth_new(BIO_TYPE_SOURCE_SINK, "custom accept bio");
-
-    BIO_meth_set_create(bio_method, netConnBioCreate);
-    BIO_meth_set_destroy(bio_method, netConnBioDestroy);
-    BIO_meth_set_write(bio_method, netConnBioWrite);
-    BIO_meth_set_read(bio_method, netConnBioRead);
-    BIO_meth_set_ctrl(bio_method, netConnBioCtrl);
-    BIO_meth_set_puts(bio_method, netConnBioPuts);
+    static BIO_METHOD *bio_method = nullptr;
+    if (!bio_method) {
+        bio_method = BIO_meth_new(BIO_TYPE_SOURCE_SINK, "custom accept bio");
+        BIO_meth_set_create(bio_method, netConnBioCreate);
+        BIO_meth_set_destroy(bio_method, netConnBioDestroy);
+        BIO_meth_set_write(bio_method, netConnBioWrite);
+        BIO_meth_set_read(bio_method, netConnBioRead);
+        BIO_meth_set_ctrl(bio_method, netConnBioCtrl);
+        BIO_meth_set_puts(bio_method, netConnBioPuts);
+    }
 
     BIO *bio = BIO_new(bio_method);
     if (bio) {

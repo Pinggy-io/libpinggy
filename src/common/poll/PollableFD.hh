@@ -187,7 +187,10 @@ abstract class PollableFD : public virtual pinggy::SharedObject {
 public:
     typedef std::function<len_t(PollableFDPtr)> ReadCallback;
 
-    PollableFD()                { }
+    typedef void (*tOnCloseCb)(void *);
+
+    PollableFD(): onClose(nullptr)
+                                { }
 
     virtual
     ~PollableFD()               { }
@@ -223,8 +226,7 @@ public:
     RegisterFDEvenHandler(FDEventHandlerPtr fdEventHandler, tString tag, bool edgeTrigger = false) final;
 
     virtual PollableFDPtr
-    RegisterFDEvenHandler(ReadCallback readCallback,
-                          bool edgeTrigger = false) final;
+    RegisterFDEvenHandler(ReadCallback readCallback, bool edgeTrigger = false) final;
 
     virtual PollableFDPtr
     DeregisterFDEvenHandler() final;
@@ -254,8 +256,7 @@ public:
     RaiseDummyWritePoll() final;
 
     virtual int
-    __CloseNReport(tString location) final
-                                { return CloseNClear(location); }
+    __CloseNReport(tString location) final;
 
     virtual void
     SetEventRedirect(bool val = false) final
@@ -266,6 +267,9 @@ public:
 
     virtual void
     ErasePollEventHandler() = 0;
+
+    virtual void
+    SetOnCloseCB(tOnCloseCb onClose, void *onCloseData = nullptr) final;
 
 protected:
 
@@ -293,6 +297,8 @@ protected:
 
 private:
     friend class EventHandlerForPollableFd;
+    tOnCloseCb                  onClose;
+    void                       *onCloseData;
 };
 
 #endif //CPP_COMMON_POLLABLE_FD_HH_

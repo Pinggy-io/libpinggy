@@ -525,7 +525,6 @@ SslNetworkConnection::GetServerName()
     return "";
 }
 
-
 len_t
 SslNetworkConnection::HandleFDRead(PollableFDPtr)
 {
@@ -544,10 +543,10 @@ len_t
 SslNetworkConnection::HandleFDError(PollableFDPtr fdPtr, int16_t ecode)
 {
     LOGD("Closing by `HandleFDErrorWTag` for fd: ", fdPtr->GetFd(), " errno: ", ecode);
-    // Same order as handleFD. netConn stays set: the handler may still call
-    // methods that go through it.
     DeregisterFDEvenHandler();
-    CloseConn();
+    netConn->CloseConn();
+    netConn = nullptr;
+    // SSL_free(ssl);
     asyncConnectHandler->SslConnectionFailed(thisPtr, asyncConnectPtr);
     return 0;
 }
@@ -599,16 +598,21 @@ SslNetworkConnection::loadBaseCertificate(SSL_CTX *ctx, tString certificate)
     cert = PEM_read_bio_X509(bio, NULL, 0, NULL);
     if (!cert) {
         LOGSSLF("Unable to create BIO for certificate");
+        BIO_free(bio);
         throw CertificateException("Unable to create BIO for certificate");
     }
 
     if (!SSL_CTX_add_client_CA(ctx, cert)) {
         LOGSSLF("Unable to add certificate to SSL context");
+        X509_free(cert);
+        BIO_free(bio);
         throw CertificateException("Unable to use certificate in SSL context");
     }
 
     if (!SSL_CTX_use_certificate(ctx, cert)) {
         LOGSSLF("Unable to use certificate in SSL context");
+        X509_free(cert);
+        BIO_free(bio);
         throw CertificateException("Unable to use certificate in SSL context");
     }
 
@@ -621,20 +625,17 @@ SslNetworkConnection::handleFD()
 {
     // Establish a secure connection
     LOGT("Handling connect");
-    // Deregister and close before the callback:
-    // the handler may drop the last reference to this object.
-    // SSL_get_error is only reliable with an empty error queue (seen on Windows).
     ERR_clear_error();
     auto ret = SSL_connect(ssl);
     switch(ret) {
         case 0:
-            LOGD("SSL connection failed: ", netConn->GetPeerAddress(), netConn->GetFd());
+            LOGD("SSL connection failed: ", netConn);
             DeregisterFDEvenHandler();
-            CloseConn();
             asyncConnectHandler->SslConnectionFailed(thisPtr, asyncConnectPtr);
+            CloseConn();
             return 0;
         case 1:
-            LOGD("SSL connected: ", netConn->GetPeerAddress(), netConn->GetFd());
+            LOGD("SSL connected: ", netConn);
             connected = true;
             asyncConnectCompleted = true;
             DeregisterFDEvenHandler();
@@ -647,21 +648,20 @@ SslNetworkConnection::handleFD()
             char reason[256] = "";
             ERR_error_string_n(ERR_peek_error(), reason, sizeof(reason));
             ERR_clear_error();
-            // ConnectAsync registered this object, not netConn.
             switch (sslErr)
             {
             case SSL_ERROR_WANT_READ:
                 LOGT("Enabling READPOLL", netConn->GetFd());
-                EnableReadPoll();
-                DisableWritePoll();
+                netConn->EnableReadPoll();
+                netConn->DisableWritePoll();
                 return ret;
             case SSL_ERROR_WANT_WRITE:
                 LOGT("Enabling WRITE", netConn->GetFd());
-                EnableWritePoll();
-                DisableReadPoll();
+                netConn->EnableWritePoll();
+                netConn->DisableReadPoll();
                 return ret;
             default:
-                LOGE("Cannot connect as unknown error: ", sslErr, reason, sysErr, netConn->GetPeerAddress(), netConn->GetFd());
+                LOGE("Cannot connect as unknown error: ", sslErr, reason, sysErr, netConn);
                 DeregisterFDEvenHandler();
                 CloseConn();
                 asyncConnectHandler->SslConnectionFailed(thisPtr, asyncConnectPtr);

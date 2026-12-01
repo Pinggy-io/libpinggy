@@ -29,6 +29,7 @@
 
 #include <set>
 #include <map>
+#include <vector>
 
 
 namespace common {
@@ -107,6 +108,7 @@ private:
                                 fds;
     std::map<sock_t, FdMetaDataPtr>
                                 socketState;
+    tUint64                     fdRegSeq = 0;
 
 #ifdef __LINUX_OS__
     struct epoll_event         *pollEvents;
@@ -114,6 +116,7 @@ private:
     struct kevent              *pollEvents;
 #endif // __LINUX_OS__
     int                         numEvents;
+    std::vector<tUint64>        eventGen;
     std::set<sock_t>            dummyReadPoll;
     std::set<PollEventHandlerPtr>
                                 dummyRead4NonPollables;

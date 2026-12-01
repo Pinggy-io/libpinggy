@@ -49,6 +49,9 @@ public:
     virtual
     ~SslNetworkConnection();
 
+    bool
+    IsHttp2()                   { return isH2; }
+
     virtual void
     ShowClientCertificate() final;
 
@@ -59,10 +62,10 @@ public:
     SetBaseCertificate(tString pem) final;
 
     SslNetworkConnectionPtr
-    SetMinTlsVersion(int ver)       { minTlsVersion = ver; return thisPtr; }
+    SetMinTlsVersion(int ver)   { minTlsVersion = ver; return thisPtr; }
 
     SslNetworkConnectionPtr
-    SetMaxTlsVersion(int ver)       { maxTlsVersion = ver; return thisPtr; }
+    SetMaxTlsVersion(int ver)   { maxTlsVersion = ver; return thisPtr; }
 
     virtual void
     Connect(SSL_CTX *ctx = NULL) final;
@@ -250,6 +253,7 @@ private:
     pinggy::VoidPtr             asyncConnectPtr;
     int                         minTlsVersion;
     int                         maxTlsVersion;
+    bool                        isH2 = false;
 };
 
 DefineMakeSharedPtr(SslNetworkConnection);

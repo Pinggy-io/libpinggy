@@ -183,12 +183,40 @@ ConnectionListenerImpl::StartListening()
     return IsValidSocket(fd);
 }
 
+static bool
+isRetryableAcceptError(int err)
+{
+#ifdef __WINDOWS_OS__
+    (void)err;
+    return false;
+#else
+    switch (err) {
+    case ECONNABORTED:
+    case EINTR:
+    case EPROTO:
+    case EPERM:
+    case ENETDOWN:
+    case ENOPROTOOPT:
+    case EHOSTDOWN:
+    case EHOSTUNREACH:
+    case ENETUNREACH:
+    case EOPNOTSUPP:
+#ifdef ENONET
+    case ENONET:
+#endif
+        return true;
+    default:
+        return false;
+    }
+#endif
+}
+
 sock_t
 ConnectionListenerImpl::AcceptSocket()
 {
     sock_t newsock = app_accept(fd, NULL, NULL);
     if (newsock < 0) {
-        if (app_is_eagain()) {
+        if (app_is_eagain() || isRetryableAcceptError(app_get_errno())) {
             tryAgain = true;
         } else {
             LOGEF(GetFd(), "Error in NETCONN");
@@ -206,7 +234,7 @@ ConnectionListenerImpl::Accept()
     bzero(&addr, sizeof(addr));
     sock_t newsock = app_accept(fd, &addr, &len);
     if (newsock < 0) {
-        if (app_is_eagain()) {
+        if (app_is_eagain() || isRetryableAcceptError(app_get_errno())) {
             tryAgain = true;
         } else {
             LOGEF(GetFd(), "Error in NETCONN");

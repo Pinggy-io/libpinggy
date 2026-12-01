@@ -43,10 +43,12 @@ struct SharedObject: public std::enable_shared_from_this<SharedObject>
 {
     SharedObject() {
         incrementAllocationCount();
+        registryInsert(this);
     }
 
     virtual
     ~SharedObject() {
+        registryRemove(this);
         incrementDeallocationCount();
     }
 
@@ -129,6 +131,12 @@ struct SharedObject: public std::enable_shared_from_this<SharedObject>
     static void
     InitiateNextMemoryDumpVisit();
 
+    static void
+    DumpAllocationRegistry(std::ostream &os);
+
+    static tUint64
+    GetLiveObjectCount();
+
 private:
     static void
     incrementAllocationCount();
@@ -136,11 +144,21 @@ private:
     static void
     incrementDeallocationCount();
 
+    static void
+    registryInsert(SharedObject *obj);
+
+    static void
+    registryRemove(SharedObject *obj);
+
     tUint8                      mDumpId = INITIAL_MEMORY_DUMP_VISIT_ID;
+
+    SharedObject               *mRegPrev = nullptr;
+    SharedObject               *mRegNext = nullptr;
 
     static tUint64              gAllocationCount;
     static tUint64              gDeallocationCount;
     static tUint8               gCurrentVisitId;
+    static SharedObject        *gRegistryHead;
 };
 
 template< class T, class U >

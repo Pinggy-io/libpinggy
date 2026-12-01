@@ -308,7 +308,7 @@ NetworkConnectionImpl::tryNonBlockingConnect()
                 }
             } else {
                 RegisterConnectHandler();
-                connectTimer = GetPollController()->SetTimeout(5*SECOND, thisPtr, &NetworkConnectionImpl::connectTimeoutOccured);
+                connectTimer = GetPollController()->SetTimeout(connectTimeOutInMs * MILLISECOND, thisPtr, &NetworkConnectionImpl::connectTimeoutOccured);
                 LOGT("Setting timer: fd:", fd, (currentAddress.family==AF_INET?"IPv6":"IPv4"));
             }
             return;
@@ -651,7 +651,7 @@ NetworkConnection::GetSocketStat()
 }
 
 const AddressMetadata
-NetworkConnection::GetAddressMetadata()
+NetworkConnection::GetAddressMetadata(tUint32 flags)
 {
     auto localAddr  = GetLocalAddress();
     auto remoteAddr = GetPeerAddress();
@@ -661,13 +661,13 @@ NetworkConnection::GetAddressMetadata()
     metadata.RemoteIp   = remoteAddr->GetAddr();
     metadata.LocalPort  = htons(localAddr->GetPort());
     metadata.RemotePort = htons(remoteAddr->GetPort());
-    metadata.Flags      = Flags();
+    metadata.Flags      = htonl(flags);
 
     return metadata;
 }
 
 const ConnectionMetadata
-NetworkConnection::GetConnectionMetadata(tString indentifier, tString serverName)
+NetworkConnection::GetConnectionMetadata(tString indentifier, tString serverName, tUint32 flags)
 {
     if (serverName.empty())
         serverName = GetServerName();
@@ -676,7 +676,7 @@ NetworkConnection::GetConnectionMetadata(tString indentifier, tString serverName
     }
     ConnectionMetadata metadata;
     bzero(&metadata, sizeof(metadata));
-    metadata.AddrMetadata  = GetAddressMetadata();
+    metadata.AddrMetadata  = GetAddressMetadata(flags);
     metadata.ConnType      = 0;
     metadata.ServerNameLen = htons((tUint16)serverName.length());
 
@@ -772,19 +772,6 @@ NetworkConnection::Peek(len_t nbyte)
 
 
 } /* namespace net */
-
-std::ostream &
-operator<<(std::ostream &os, net::tConnType &connType)
-{
-    os << "ConnType{";
-    os << "HandlerType: " << connType.HandlerType << ", ";
-    os << "SourceType: " << connType.SourceType << ", ";
-    os << "ContentType: " << connType.ContentType << ", ";
-    os << "ProtocolType: " << connType.ProtocolType << ", ";
-    os << "Raw: " << connType.Raw;
-    os << "}";
-    return os;
-}
 
 
 INCLUDE_MEMORY_DUMP_DEFINITION

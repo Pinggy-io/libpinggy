@@ -116,22 +116,32 @@ bool RawData::AddData(const void *buf, RawData::tLen len)
     return true;
 }
 
-bool RawData::AddData(std::string str)
+bool
+RawData::AddData(std::string str)
 {
     return AddData(str.c_str(), (RawData::tLen)str.length());
 }
 
-bool RawData::AddData(RawDataPtr other)
+bool
+RawData::AddData(const char *str)
+{
+    return AddData(str, (RawData::tLen)std::strlen(str));
+}
+
+bool
+RawData::AddData(RawDataPtr other)
 {
     return AddData(other->Data, other->Len);
 }
 
-bool RawData::AddData(char c)
+bool
+RawData::AddData(char c)
 {
     return AddData((const void *)&c, 1);
 }
 
-RawDataPtr RawData::Concat(RawDataPtr other)
+RawDataPtr
+RawData::Concat(RawDataPtr other)
 {
     if (AddData(other))
         return thisPtr;
@@ -176,7 +186,8 @@ RawData::GetData(char *buf, RawData::tLen capa)
     return toBeConsumed;
 }
 
-void RawData::ReAlign()
+void
+RawData::ReAlign()
 {
     if (!movedata) return;
     if (!owner) return;

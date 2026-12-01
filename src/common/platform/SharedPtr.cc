@@ -22,6 +22,7 @@ namespace pinggy {
 tUint64              SharedObject::gAllocationCount = 0;
 tUint64              SharedObject::gDeallocationCount = 0;
 tUint8               SharedObject::gCurrentVisitId = INITIAL_MEMORY_DUMP_VISIT_ID;
+SharedObject        *SharedObject::gRegistryHead = nullptr;
 
 void
 SharedObject::incrementAllocationCount()
@@ -33,6 +34,59 @@ void
 SharedObject::incrementDeallocationCount()
 {
     gDeallocationCount++;
+}
+
+void
+SharedObject::registryInsert(SharedObject *obj)
+{
+    obj->mRegPrev = nullptr;
+    obj->mRegNext = gRegistryHead;
+    if (gRegistryHead)
+        gRegistryHead->mRegPrev = obj;
+    gRegistryHead = obj;
+}
+
+void
+SharedObject::registryRemove(SharedObject *obj)
+{
+    if (obj->mRegPrev)
+        obj->mRegPrev->mRegNext = obj->mRegNext;
+    else
+        gRegistryHead = obj->mRegNext;
+    if (obj->mRegNext)
+        obj->mRegNext->mRegPrev = obj->mRegPrev;
+    obj->mRegPrev = nullptr;
+    obj->mRegNext = nullptr;
+}
+
+tUint64
+SharedObject::GetLiveObjectCount()
+{
+    tUint64 count = 0;
+    for (SharedObject *obj = gRegistryHead; obj != nullptr; obj = obj->mRegNext)
+        ++count;
+    return count;
+}
+
+void
+SharedObject::DumpAllocationRegistry(std::ostream &os)
+{
+    tUint64 totalLive = 0;
+    os << "{\"objects\":[";
+    for (SharedObject *obj = gRegistryHead; obj != nullptr; obj = obj->mRegNext) {
+        if (totalLive)
+            os << ",";
+        if (!obj->IsMemoryDumpingAllowed()) {
+            os << "\"<already accounted (" << static_cast<const void*>(obj) << ")>\"";
+        } else {
+            os << "{\"type\":\"shared_ptr<" << obj->MemberClsName()
+               << "(" << static_cast<const void*>(obj) << ")>\",\"content\":";
+            obj->DumpMemory(os);
+            os << "}";
+        }
+        ++totalLive;
+    }
+    os << "],\"totalLive\":" << totalLive << "}";
 }
 
 bool
