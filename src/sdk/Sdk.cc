@@ -90,12 +90,14 @@ public:
     ThreadLock(SdkPtr sdk):
             sdk(sdk)
     {
+        runningThreadId = sdk->runningThreadId;
         sdk->acquireAccessLock();
     }
 
     virtual
     ~ThreadLock()
     {
+        sdk->runningThreadId = runningThreadId;
         sdk->releaseAccessLock();
     }
 
@@ -103,6 +105,7 @@ public:
 
 private:
     SdkPtr                  sdk;
+    std::thread::id         runningThreadId;
 };
 DefineMakeSharedPtr(ThreadLock);
 
@@ -112,6 +115,7 @@ Sdk::Sdk(SDKConfigPtr config, SdkEventHandlerPtr _eventHandler):
             sdkConfig(config),
             eventHandler(_eventHandler),
             semaphore(NewSemaphorePtr(1)),
+            diffThreadSyncSemaphore(NewSemaphorePtr(0)),
             lastKeepAliveTickReceived(0),
             state(SdkState::Initial),
             reconnectCounter(0),
@@ -132,11 +136,12 @@ Sdk::~Sdk()
 bool PINGGY_LIFE_CYCLE_WRAPPER_FUNC
 Sdk::Start(bool block)
 {
+    acquireAccessLock();
+    DEFER(releaseAccessLock(););
+
     //==== Setup =========
     if (state == SdkState::Initial) // Make sure that SdkInitial is not set again
     {
-        acquireAccessLock();
-
         state = SdkState::Started;
 
         sdkConfig = sdkConfig->clone();
@@ -147,15 +152,13 @@ Sdk::Start(bool block)
 
         initPollController();
         internalConnect();
-
-        releaseAccessLock();
     }
 
     // this function is supposed to return true in all the cases.
 
     bool ret = true;
     do {
-        ret = ResumeTunnel();
+        ret = resumeWithLock(__func__, -1);
     } while(block && ret && state < SdkState::Ended);
 
     return ret;
@@ -164,54 +167,32 @@ Sdk::Start(bool block)
 bool PINGGY_ATTRIBUTE_FUNC
 Sdk::Stop(bool block)
 {
-    if (!block)
-        return stopWithLock();
+    if (state == SdkState::Ended)
+        return false;
 
-    auto ret = stopWithLock(); //TODO: handle the blocking stop.
+    auto ret = false;
+    {
+        auto lock = LockIfDifferentThread();
+        ret = stopWithLock();
+    }
+    if (!block)
+        return ret;
+
+    if (!ret || isSameThread())
+        return ret;
+
+    //TODO: Add blocking wait.
+
+    return ret;
 }
 
 bool PINGGY_LIFE_CYCLE_FUNC
 Sdk::ResumeTunnel(tInt32 timeout)
 {
-    if (state == SdkState::Initial) {
-        throw SdkException("Tunnel not started yet");
-    }
-
-    if (state == SdkState::Ended) {
-        return false;
-    }
-
     acquireAccessLock();
     DEFER({releaseAccessLock();});
 
-    if (state == SdkState::Stopped) {
-        cleanup();
-        return true;
-    }
-
-    if (state == SdkState::ReconnectInitiated) {
-        if (    reconnectCounter >= sdkConfig->maxReconnectAttempts
-             && sdkConfig->maxReconnectAttempts != 0) {
-            lastError = "Maximum reconnection attempts reached. Exiting.";
-            if (eventHandler)
-                eventHandler->OnReconnectionFailed(reconnectCounter);
-            reconnectMode = false;
-            disconnectionReason = lastError;
-            state = SdkState::Stopped;
-            return true;
-        }
-
-        cleanupForReconnection();
-        reconnectCounter += 1;
-
-        return true;
-    }
-
     auto success = resumeWithLock(__func__, timeout);
-    if (!success) {
-        disconnectionReason = "System error occurred, may be ctrl+c was pressed";
-        state = SdkState::Stopped; //ctrl+c happened, however, if app want it ca continue again and get a problem
-    }
     return success;
 }
 
@@ -244,12 +225,17 @@ Sdk::GetSdkEventHandler()
 ThreadLockPtr
 Sdk::LockIfDifferentThread()
 {
-    auto curThreadId = std::this_thread::get_id();
-    if (curThreadId == runningThreadId) { //it will never be same unless they are really same. We do not change running thread without lock
-        LOGT("Same thread. not locking.", curThreadId, runningThreadId);
+    if (isSameThread()) { //it will never be same unless they are really same. We do not change running thread without lock
+        LOGT("Same thread. not locking.", runningThreadId);
         return nullptr;
     }
+    diffThreadMutex.lock();
     semaphore->Wait();
+    DEFER({
+        semaphore->Notify();
+        diffThreadSyncSemaphore->Wait();
+        diffThreadMutex.unlock();
+    });
     sdk::ThreadLockPtr threadLock = nullptr;
     if (notificationConn) {
         notificationConn->Write(NewRawDataPtr(tString("a")));
@@ -257,7 +243,6 @@ Sdk::LockIfDifferentThread()
     } else {
         throw SdkException("The tunnel is not ready now");
     }
-    semaphore->Notify();
     return threadLock;
 }
 
@@ -716,6 +701,7 @@ Sdk::HandleFDReadWTag(PollableFDPtr pfd, tString tag)
         }
         releaseAccessLock();
         semaphore->Wait();
+        diffThreadSyncSemaphore->Notify();
         acquireAccessLock(true);
         semaphore->Notify();
         return len;
@@ -1013,8 +999,7 @@ Sdk::initiateNotificationChannel()
 void
 Sdk::throwWrongThreadException(tString funcname)
 {
-    auto curThreadId = std::this_thread::get_id();
-    if (curThreadId != runningThreadId) {
+    if (!isSameThread()) {
         throw std::runtime_error("You cannot call " + funcname + " from different thread than the original connection is running");
     }
 }
@@ -1147,15 +1132,49 @@ Sdk::initPollController()
 bool
 Sdk::resumeWithLock(tString funcName, tInt32 timeout)
 {
+    if (state == SdkState::Initial) {
+        throw SdkException(funcName + ": Tunnel not started yet");
+    }
+
+    if (state == SdkState::Ended) {
+        return false;
+    }
+
+    if (state == SdkState::Stopped) {
+        cleanup();
+        return true;
+    }
+
+    if (state == SdkState::ReconnectInitiated) {
+        if (    reconnectCounter >= sdkConfig->maxReconnectAttempts
+             && sdkConfig->maxReconnectAttempts != 0) {
+            lastError = "Maximum reconnection attempts reached. Exiting.";
+            if (eventHandler)
+                eventHandler->OnReconnectionFailed(reconnectCounter);
+            reconnectMode = false;
+            disconnectionReason = lastError;
+            state = SdkState::Stopped;
+            return true;
+        }
+
+        cleanupForReconnection();
+        reconnectCounter += 1;
+
+        return true;
+    }
+
     auto ret = pollController->PollOnce(timeout);
     auto success = (ret < 0 && app_get_errno() != EINTR ? false : true);
+    if (!success) {
+        disconnectionReason = "System error occurred, may be ctrl+c was pressed";
+        state = SdkState::Stopped; //ctrl+c happened, however, if app want it ca continue again and get a problem
+    }
     return success;
 }
 
 bool
 Sdk::stopWithLock()
 {
-    auto lock = LockIfDifferentThread();
     if (state >= SdkState::Stopped)
         return false;
 
@@ -1198,7 +1217,6 @@ Sdk::internalRequestForwarding()
         pendingRemoteForwardingRequestMap[reqId] = forwarding;
     }
 
-    // if (!block)
     return true;
 }
 
@@ -1226,6 +1244,13 @@ Sdk::releaseAccessLock()
 
     running = false;
     lockAccess.unlock();
+}
+
+bool
+Sdk::isSameThread()
+{
+    auto curThreadId = std::this_thread::get_id();
+    return curThreadId == runningThreadId;
 }
 
 void

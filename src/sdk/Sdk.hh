@@ -351,6 +351,9 @@ private:
     void
     releaseAccessLock();
 
+    bool
+    isSameThread();
+
     void
     internalRequestAdditionalRemoteForwarding(SdkForwardingPtr forwarding);
 
@@ -386,6 +389,8 @@ private:
     std::mutex                  lockAccess;
     std::mutex                  reconnectLock; //we cannot use lock access as it will be used somewhere else
     SemaphorePtr                semaphore;
+    std::mutex                  diffThreadMutex;
+    SemaphorePtr                diffThreadSyncSemaphore;
     net::NetworkConnectionPtr   notificationConn;
     net::NetworkConnectionPtr   _notificateMonitorConn;
 
