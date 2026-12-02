@@ -565,7 +565,7 @@ Sdk::HandleSessionNewChannelRequest(protocol::ChannelPtr channel)
         try {
             auto netConnImpl = net::NewNetworkConnectionImplPtr(toHost, std::to_string(toPort), false);
             netConnImpl->SetPollController(pollController);
-            netConnImpl->Connect(thisPtr, channel);
+            netConnImpl->ConnectAsync(thisPtr, channel);
             return; //we will handle this in different place
         } catch(...) {
             LOGE("Could not connect to", forwarding->origForwardTo);
@@ -854,7 +854,7 @@ Sdk::internalConnect()
         pendingTcpConn = net::NewNetworkConnectionImplPtr(serverAddress->GetRawHost(), serverAddress->GetPortStr(), false);
         pendingTcpConn->SetPollController(pollController);
         // May call back before returning, so nothing may follow it.
-        pendingTcpConn->Connect(thisPtr, nullptr, SERVER_CONNECT_TAG);
+        pendingTcpConn->ConnectAsync(thisPtr, nullptr, SERVER_CONNECT_TAG);
     } catch (const std::exception &e) {
         LOGE("Exception occurred: ", e.what());
         failServerConnect(e.what());

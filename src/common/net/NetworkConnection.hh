@@ -415,7 +415,22 @@ public:
 };
 DeclareSharedPtr(NonBlockingConnectEventHandler);
 
-class NetworkConnectionImpl: public NetworkConnection
+abstract class AsyncConnectNetworkConnection : public virtual NetworkConnection {
+public:
+    virtual void
+    ConnectAsync(NonBlockingConnectEventHandlerPtr handler, pinggy::VoidPtr ptr = nullptr, tString tag = "") = 0;
+
+    virtual void
+    CancelConnect() = 0;
+
+    virtual pinggy::VoidPtr
+    GetConnectEventPtr() = 0;
+
+    virtual tString
+    GetConnectEventTag() = 0;
+};
+
+class NetworkConnectionImpl: public AsyncConnectNetworkConnection
 {
 public:
     NetworkConnectionImpl(tString host, tString port, bool blockingConnect=true);
@@ -507,16 +522,17 @@ public:
 
 
     virtual void
-    Connect(NonBlockingConnectEventHandlerPtr handler, pinggy::VoidPtr ptr = nullptr, tString tag = "");
+    ConnectAsync(NonBlockingConnectEventHandlerPtr handler, pinggy::VoidPtr ptr = nullptr, tString tag = "") override;
 
-    void
-    CancelConnect();
+    virtual void
+    CancelConnect() override;
 
     virtual tNetState
     GetState() override         { return netState; }
 
     virtual pinggy::VoidPtr
-    GetConnectEventPtr() final  { return connectEventPtr; }
+    GetConnectEventPtr() final override
+                                { return connectEventPtr; }
 
     template<typename T>
     void
@@ -524,7 +540,8 @@ public:
                                 { ptr = connectEventPtr->DynamicPointerCast<T>(); }
 
     virtual tString
-    GetConnectEventTag() final  { return connectEventTag; }
+    GetConnectEventTag() final override
+                                { return connectEventTag; }
 
     static std::tuple<NetworkConnectionImplPtr, NetworkConnectionImplPtr>
     CreateConnectionPair();

@@ -599,7 +599,7 @@ NetworkConnectionImpl::SetBlocking(bool block)
 }
 
 void
-NetworkConnectionImpl::Connect(NonBlockingConnectEventHandlerPtr handler,
+NetworkConnectionImpl::ConnectAsync(NonBlockingConnectEventHandlerPtr handler,
                                     pinggy::VoidPtr ptr, tString tag)
 {
     if (netState.Connected || connecting)
