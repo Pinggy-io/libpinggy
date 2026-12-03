@@ -241,10 +241,10 @@ public:
 
 //net::NonBlockingConnectEventHandler
     virtual len_t
-    HandleConnected(net::NetworkConnectionImplPtr) override;
+    HandleConnected(net::AsyncConnectNetworkConnectionPtr) override;
 
     virtual len_t
-    HandleConnectionFailed(net::NetworkConnectionImplPtr) override;
+    HandleConnectionFailed(net::AsyncConnectNetworkConnectionPtr) override;
 
 //net::SslConnectHandler
     virtual void
@@ -283,7 +283,7 @@ private:
     internalConnect();
 
     void
-    serverTcpConnected(net::NetworkConnectionImplPtr netConn);
+    serverTcpConnected(net::NetworkConnectionPtr netConn);
 
     void
     serverConnected(net::NetworkConnectionPtr netConn);

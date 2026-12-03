@@ -398,6 +398,7 @@ private:
 };
 
 
+DeclareClassWithSharedPtr(AsyncConnectNetworkConnection);
 DeclareClassWithSharedPtr(NetworkConnectionImpl);
 abstract class NonBlockingConnectEventHandler: public virtual pinggy::SharedObject {
 public:
@@ -406,11 +407,11 @@ public:
                                 { }
 
     virtual len_t
-    HandleConnected(NetworkConnectionImplPtr)
+    HandleConnected(AsyncConnectNetworkConnectionPtr)
                                 { return 0; }
 
     virtual len_t
-    HandleConnectionFailed(NetworkConnectionImplPtr)
+    HandleConnectionFailed(AsyncConnectNetworkConnectionPtr)
                                 { return 0; }
 };
 DeclareSharedPtr(NonBlockingConnectEventHandler);
@@ -426,8 +427,19 @@ public:
     virtual pinggy::VoidPtr
     GetConnectEventPtr() = 0;
 
+    template<typename T>
+    void
+    GetConnectEventPtr(std::shared_ptr<T> &ptr)
+                                { ptr = GetConnectEventPtr()->DynamicPointerCast<T>(); }
+
     virtual tString
     GetConnectEventTag() = 0;
+
+    virtual tString
+    GetConnectToAddr()          { return ""; }
+
+    virtual void
+    SetConectTimeout(tDuration timeout) = 0;
 };
 
 class NetworkConnectionImpl: public AsyncConnectNetworkConnection
@@ -447,7 +459,7 @@ public:
     __Init() override;
 
     virtual tString
-    GetConnectToAddr()          { return hostToConnect + ":" + portToConnect; }
+    GetConnectToAddr() override { return hostToConnect + ":" + portToConnect; }
 
     virtual ssize_t
     Read(void *buf, size_t nbyte, int flags = 0) override;
@@ -473,8 +485,8 @@ public:
                                 { set_send_timeout_ms(fd, timeout); }
 
     virtual void
-    SetConectTimeout(tUint32 ms)
-                                { connectTimeOutInMs = ms; }
+    SetConectTimeout(tDuration timeout) override
+                                { connectionTimeout = timeout; }
 
     virtual int
     SslError(int ret) override;
@@ -533,11 +545,6 @@ public:
     virtual pinggy::VoidPtr
     GetConnectEventPtr() final override
                                 { return connectEventPtr; }
-
-    template<typename T>
-    void
-    GetConnectEventPtr(std::shared_ptr<T> &ptr)
-                                { ptr = connectEventPtr->DynamicPointerCast<T>(); }
 
     virtual tString
     GetConnectEventTag() final override
@@ -598,7 +605,7 @@ private:
     tString                     connectEventTag;
     pinggy::VoidPtr             connectEventPtr;
     common::PollableTaskPtr     connectTimer;
-    tUint32                     connectTimeOutInMs = 5000;
+    tDuration                   connectionTimeout = 5000 * MILLISECOND;
     EventHandlerForPollableFdPtr
                                 pollEventObject;
 

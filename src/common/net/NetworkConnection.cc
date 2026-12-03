@@ -308,7 +308,7 @@ NetworkConnectionImpl::tryNonBlockingConnect()
                 }
             } else {
                 RegisterConnectHandler();
-                connectTimer = GetPollController()->SetTimeout(connectTimeOutInMs * MILLISECOND, thisPtr, &NetworkConnectionImpl::connectTimeoutOccured);
+                connectTimer = GetPollController()->SetTimeout(connectionTimeout, thisPtr, &NetworkConnectionImpl::connectTimeoutOccured);
                 LOGT("Setting timer: fd:", fd, (currentAddress.family==AF_INET?"IPv6":"IPv4"));
             }
             return;

@@ -724,7 +724,7 @@ Sdk::HandleFDErrorWTag(PollableFDPtr pfd, tString tag, int16_t revents)
 }
 
 len_t
-Sdk::HandleConnected(net::NetworkConnectionImplPtr netConn)
+Sdk::HandleConnected(net::AsyncConnectNetworkConnectionPtr netConn)
 {
     LOGT("inside", __func__);
     protocol::ChannelPtr channel;
@@ -748,7 +748,7 @@ Sdk::HandleConnected(net::NetworkConnectionImplPtr netConn)
 }
 
 len_t
-Sdk::HandleConnectionFailed(net::NetworkConnectionImplPtr netConn)
+Sdk::HandleConnectionFailed(net::AsyncConnectNetworkConnectionPtr netConn)
 {
     LOGT("inside", __func__);
     protocol::ChannelPtr channel;
@@ -862,7 +862,7 @@ Sdk::internalConnect()
 }
 
 void
-Sdk::serverTcpConnected(net::NetworkConnectionImplPtr netConn)
+Sdk::serverTcpConnected(net::NetworkConnectionPtr netConn)
 {
     if (netConn != pendingTcpConn || state != SdkState::Connecting) {
         // Late answer from an abandoned attempt, or the tunnel was stopped.
@@ -884,7 +884,7 @@ Sdk::serverTcpConnected(net::NetworkConnectionImplPtr netConn)
         sslConnection->SetPollController(pollController);
         pendingSslConn = sslConnection;
         pendingTcpConn = nullptr; // owned by sslConnection from here
-        sslConnection->ConnectAsync(thisPtr, nullptr);
+        sslConnection->ConnectAsync(thisPtr->DynamicPointerCast<net::SslConnectHandler>());
     } catch (const std::exception &e) {
         LOGE("Exception occurred: ", e.what());
         failServerConnect(e.what());

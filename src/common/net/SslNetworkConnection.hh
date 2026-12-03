@@ -41,7 +41,7 @@ public:
 };
 DeclareSharedPtr(SslConnectHandler);
 
-class SslNetworkConnection: public NetworkConnection, public virtual FDEventHandler
+class SslNetworkConnection: public AsyncConnectNetworkConnection, public virtual FDEventHandler, public virtual NonBlockingConnectEventHandler
 {
 public:
     SslNetworkConnection(NetworkConnectionPtr netConn, tString serverName);
@@ -67,6 +67,12 @@ public:
     SslNetworkConnectionPtr
     SetMaxTlsVersion(int ver)   { maxTlsVersion = ver; return thisPtr; }
 
+    /**
+     * One should use this before call ConnectAsync
+     */
+    virtual void
+    SetContext(SSL_CTX *ctx)    { pendingConnectCtx = ctx; }
+
     virtual void
     Connect(SSL_CTX *ctx = NULL) final;
 
@@ -74,7 +80,25 @@ public:
     ConnectAsync(common::TaskPtr onSuccess, common::TaskPtr onFailed, SSL_CTX *ctx = NULL, pinggy::VoidPtr data = nullptr) final;
 
     virtual void
-    ConnectAsync(SslConnectHandlerPtr connectHandler, pinggy::VoidPtr asyncConnectPtr, SSL_CTX *ctx = NULL) final;
+    ConnectAsync(SslConnectHandlerPtr connectHandler, pinggy::VoidPtr ptr = nullptr, tString tag = "") final;
+
+    //AsyncConnectNetworkConnection
+    virtual void
+    ConnectAsync(NonBlockingConnectEventHandlerPtr handler, pinggy::VoidPtr ptr = nullptr, tString tag = "") override;
+
+    virtual void
+    CancelConnect() override;
+
+    virtual pinggy::VoidPtr
+    GetConnectEventPtr() override
+                                { return asyncConnectPtr; }
+
+    virtual tString
+    GetConnectEventTag() override
+                                { return connectEventTag; }
+
+    virtual void
+    SetConectTimeout(tDuration timeout) override;
 
     virtual ssize_t
     Read(void *data, size_t len, int flags = 0) override;
@@ -155,6 +179,13 @@ public:
     virtual len_t
     HandleFDError(PollableFDPtr, int16_t) override;
 
+    //NonBlockingConnectEventHandler: callbacks for the underlying async TCP connect
+    virtual len_t
+    HandleConnected(AsyncConnectNetworkConnectionPtr) override;
+
+    virtual len_t
+    HandleConnectionFailed(AsyncConnectNetworkConnectionPtr) override;
+
     class SslNetworkConnectionException: public std::exception
     {
     public:
@@ -229,6 +260,24 @@ private:
     len_t
     handleFD();
 
+    void
+    beginConnect();
+
+    void
+    startSslHandshake();
+
+    void
+    fireConnected();
+
+    void
+    fireConnectionFailed();
+
+    void
+    connectTimeoutOccured();
+
+    void
+    disarmConnectTimer();
+
     SSL_CTX *
     createCtxIfNotPresent(SSL_CTX *ctx);
 
@@ -250,6 +299,12 @@ private:
     bool                        privateCtx;
     bool                        asyncConnectCompleted;
     SslConnectHandlerPtr        asyncConnectHandler;
+    NonBlockingConnectEventHandlerPtr
+                                nonBlockingConnectHandler;
+    tString                     connectEventTag;
+    SSL_CTX                    *pendingConnectCtx = NULL;
+    tDuration                   connectionTimeout = 5000 * MILLISECOND;
+    common::PollableTaskPtr     connectTimer;
     pinggy::VoidPtr             asyncConnectPtr;
     int                         minTlsVersion;
     int                         maxTlsVersion;
