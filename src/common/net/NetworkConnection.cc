@@ -223,6 +223,17 @@ NetworkConnectionImpl::CreateConnectionPair()
 int
 NetworkConnectionImpl::CloseNClear(tString location)
 {
+    // Closing cancels an in-progress connect. connectTimer is set only while one is registered.
+    if (connectTimer) {
+        connectTimer->DisArm();
+        connectTimer = nullptr;
+        DeregisterConnectHandler();
+    }
+    connecting          = false;
+    connectEventHandler = nullptr;
+    connectEventPtr     = nullptr;
+    connectEventTag     = "";
+
     int ret = 0;
     if(IsValidSocket(fd)) {
         LOGD(this, location, "Closing connection:", thisPtr);
@@ -610,22 +621,6 @@ NetworkConnectionImpl::ConnectAsync(NonBlockingConnectEventHandlerPtr handler,
     connectEventPtr     = ptr;
     connecting = true;
     tryNonBlockingConnect();
-}
-
-void
-NetworkConnectionImpl::CancelConnect()
-{
-    // connectTimer is set only while a connect is registered.
-    if (connectTimer) {
-        connectTimer->DisArm();
-        connectTimer = nullptr;
-        DeregisterConnectHandler();
-    }
-    connecting          = false;
-    connectEventHandler = nullptr;
-    connectEventPtr     = nullptr;
-    connectEventTag     = "";
-    CloseConn();
 }
 
 SocketStatPtr

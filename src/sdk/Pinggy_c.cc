@@ -613,6 +613,30 @@ pinggy_config_set_reconnect_interval(pinggy_ref_t ref, pinggy_uint16_t interval)
         sdkConf->SetAutoReconnectInterval(interval);
     );
 }
+PINGGY_EXPORT pinggy_void_t
+pinggy_config_set_connect_timeout_ms(pinggy_ref_t ref, pinggy_uint32_t connect_timeout_ms)
+{
+    auto sdkConf = getSDKConfig(ref);
+    if (!sdkConf) {
+        LOGE("No sdkConf found for the ref:", ref);
+        return;
+    }
+    ExpectException(
+        sdkConf->SetConnectTimeout(connect_timeout_ms); // tDuration base unit is MILLISECOND
+    );
+}
+PINGGY_EXPORT pinggy_void_t
+pinggy_config_set_establish_timeout_ms(pinggy_ref_t ref, pinggy_uint32_t establish_timeout_ms)
+{
+    auto sdkConf = getSDKConfig(ref);
+    if (!sdkConf) {
+        LOGE("No sdkConf found for the ref:", ref);
+        return;
+    }
+    ExpectException(
+        sdkConf->SetEstablishTimeout(establish_timeout_ms); // tDuration base unit is MILLISECOND
+    );
+}
 //======
 
 PINGGY_EXPORT pinggy_void_t
@@ -972,6 +996,28 @@ pinggy_config_get_reconnect_interval(pinggy_ref_t ref)
         return pinggy_false;
     }
     return sdkConf->GetAutoReconnectInterval();
+}
+
+PINGGY_EXPORT pinggy_uint32_t
+pinggy_config_get_connect_timeout_ms(pinggy_ref_t ref)
+{
+    auto sdkConf = getSDKConfig(ref);
+    if (!sdkConf) {
+        LOGE("No sdkConf found for the ref:", ref);
+        return 0;
+    }
+    return sdkConf->GetConnectTimeout(); // tDuration base unit is MILLISECOND
+}
+
+PINGGY_EXPORT pinggy_uint32_t
+pinggy_config_get_establish_timeout_ms(pinggy_ref_t ref)
+{
+    auto sdkConf = getSDKConfig(ref);
+    if (!sdkConf) {
+        LOGE("No sdkConf found for the ref:", ref);
+        return 0;
+    }
+    return sdkConf->GetEstablishTimeout(); // tDuration base unit is MILLISECOND
 }
 
 //====

@@ -24,10 +24,7 @@
 #include <chrono>
 #include <queue>
 #include "FutureTask.hh"
-
-
-typedef uint64_t tDuration;
-typedef uint64_t tTime;
+#include <platform/Time.hh>
 
 template <typename eleType>
 using PriorityQueueMinHeap = std::priority_queue<eleType, std::vector<eleType>, std::greater<eleType>>;
@@ -93,30 +90,6 @@ public:
     IsPollable() = 0;
 };
 DeclareSharedPtr(PollState);
-
-#define GetCurrentTimeInSec() \
-    (std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count())
-#define GetCurrentTimeInMS() \
-    (std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count())
-
-//Pinggy works on millisecond scale only, primarily because of the poll, epoll's behavior. It is meaning less to use microsecond or nanosecond
-#if 0
-#define GetCurrentTimeInUS() \
-    (std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count())
-#define GetCurrentTimeInNS() \
-    (std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count())
-#endif
-
-#define  NANOSECOND         #ERROR "Nano second is not usable. use millisecond" // ((uint64_t)1)
-#define  MICROSECOND        #ERROR "Micro second is not usable. use millisecond" //(1000*NANOSECOND)
-#define  MILLISECOND        ((uint64_t)1) //(1000*MICROSECOND)
-#define  SECOND             (1000*MILLISECOND)
-#define  MINUTE             (60*SECOND)
-#define  HOUR               (60*MINUTE)
-#define  MILLIS_IN_SECOND   (1000L)
-#define  MICROS_IN_MILLI    (1000L)
-#define  NANOS_IN_MICRO     (1000L)
-#define  NANOS_IN_MILLI     (NANOS_IN_MICRO * NANOS_IN_MICRO)
 
 class PollController;
 class PollableTask : public virtual pinggy::SharedObject{

@@ -398,7 +398,7 @@ private:
 };
 
 
-DeclareClassWithSharedPtr(AsyncConnectNetworkConnection);
+DeclareClassWithSharedPtr(DialableNetworkConnection);
 DeclareClassWithSharedPtr(NetworkConnectionImpl);
 abstract class NonBlockingConnectEventHandler: public virtual pinggy::SharedObject {
 public:
@@ -407,22 +407,19 @@ public:
                                 { }
 
     virtual len_t
-    HandleConnected(AsyncConnectNetworkConnectionPtr)
+    HandleConnected(DialableNetworkConnectionPtr)
                                 { return 0; }
 
     virtual len_t
-    HandleConnectionFailed(AsyncConnectNetworkConnectionPtr)
+    HandleConnectionFailed(DialableNetworkConnectionPtr)
                                 { return 0; }
 };
 DeclareSharedPtr(NonBlockingConnectEventHandler);
 
-abstract class AsyncConnectNetworkConnection : public virtual NetworkConnection {
+abstract class DialableNetworkConnection : public virtual NetworkConnection {
 public:
     virtual void
     ConnectAsync(NonBlockingConnectEventHandlerPtr handler, pinggy::VoidPtr ptr = nullptr, tString tag = "") = 0;
-
-    virtual void
-    CancelConnect() = 0;
 
     virtual pinggy::VoidPtr
     GetConnectEventPtr() = 0;
@@ -442,7 +439,7 @@ public:
     SetConectTimeout(tDuration timeout) = 0;
 };
 
-class NetworkConnectionImpl: public AsyncConnectNetworkConnection
+class NetworkConnectionImpl: public DialableNetworkConnection
 {
 public:
     NetworkConnectionImpl(tString host, tString port, bool blockingConnect=true);
@@ -535,9 +532,6 @@ public:
 
     virtual void
     ConnectAsync(NonBlockingConnectEventHandlerPtr handler, pinggy::VoidPtr ptr = nullptr, tString tag = "") override;
-
-    virtual void
-    CancelConnect() override;
 
     virtual tNetState
     GetState() override         { return netState; }

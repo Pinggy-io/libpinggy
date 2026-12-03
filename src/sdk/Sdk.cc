@@ -67,12 +67,7 @@ namespace sdk
 {
 
 tString NOTIFICATION_FD = "NOTIFICATION_FD";
-
-// Tells the server connect apart from connects to local services.
-const tString SERVER_CONNECT_TAG = "PINGGY_SERVER_CONNECT";
-
-// Limit for TCP, TLS, session, authentication and primary forwarding together.
-#define SDK_CONNECT_DEADLINE (30 * SECOND)
+tString BASE_CONNECTION = "BASE_CONNECTION";
 
 #define PINGGY_LIFE_CYCLE_FUNC
 #define PINGGY_LIFE_CYCLE_WRAPPER_FUNC
@@ -441,8 +436,7 @@ Sdk::HandleSessionRemoteForwardingSucceeded(protocol::tReqId reqId, tForwardingI
             return;
 
         state = SdkState::ForwardingSucceeded;
-
-        disarmConnectDeadline();
+        disarmEstablishTimer();
 
         if (eventHandler) {
             if (reconnectMode) {
@@ -724,69 +718,60 @@ Sdk::HandleFDErrorWTag(PollableFDPtr pfd, tString tag, int16_t revents)
 }
 
 len_t
-Sdk::HandleConnected(net::AsyncConnectNetworkConnectionPtr netConn)
+Sdk::HandleConnected(net::DialableNetworkConnectionPtr netConn)
 {
     LOGT("inside", __func__);
-    protocol::ChannelPtr channel;
     if (!netConn)
         return 0;
-    // Before GetConnectEventPtr: the server connect has no event pointer.
-    if (netConn->GetConnectEventTag() == SERVER_CONNECT_TAG) {
-        serverTcpConnected(netConn);
-        return 0;
-    }
-    netConn->GetConnectEventPtr(channel);
-    if (!channel) {
-        netConn->CloseConn();
-        return 0;
-    }
-    channel->Accept();
+    tString tag = netConn->GetConnectEventTag();
+    if (tag == BASE_CONNECTION) {
+        state = SdkState::Connected;
 
-    auto channelForward = protocol::NewChannelConnectionForwarderPtr(channel, netConn, nullptr);
-    channelForward->Start();
+        baseConnection->SetPollController(pollController);
+
+        session = protocol::NewSessionPtr(baseConnection);
+        session->SetSessionVersion(PINGGY_SESSION_VERSION_1_02);
+        session->Start(thisPtr);
+        LOGT("Session Started");
+
+        state = SdkState::SessionInitiating;
+
+        // Bound session init + auth + primary forwarding; disarmed at ForwardingSucceeded.
+        establishTimer = pollController->SetTimeout(sdkConfig->GetEstablishTimeout(), thisPtr, &Sdk::establishTimeoutOccured);
+        return 0;
+    }
+    {
+        protocol::ChannelPtr channel;
+        netConn->GetConnectEventPtr(channel);
+        if (!channel) {
+            netConn->CloseConn();
+            return 0;
+        }
+        channel->Accept();
+
+        auto channelForward = protocol::NewChannelConnectionForwarderPtr(channel, netConn, nullptr);
+        channelForward->Start();
+    }
     return 0;
 }
 
 len_t
-Sdk::HandleConnectionFailed(net::AsyncConnectNetworkConnectionPtr netConn)
+Sdk::HandleConnectionFailed(net::DialableNetworkConnectionPtr netConn)
 {
     LOGT("inside", __func__);
-    protocol::ChannelPtr channel;
     if (!netConn)
         return 0;
-    // Must come first, see HandleConnected.
-    if (netConn->GetConnectEventTag() == SERVER_CONNECT_TAG) {
-        if (netConn == pendingTcpConn)
-            failServerConnect("Unable to connect to the server");
+    if (netConn->GetConnectEventTag() == BASE_CONNECTION) {
+        LOGE("Could not establish base connection to server");
+        reconnectOrStopLoop("Could not connect to server");
         return 0;
     }
+    protocol::ChannelPtr channel;
     netConn->GetConnectEventPtr(channel);
     if (channel) {
         channel->Reject("Could not connect to destination");
     }
     return 0;
-}
-
-void
-Sdk::SslConnected(net::SslNetworkConnectionPtr sslConn, pinggy::VoidPtr)
-{
-    LOGT("inside", __func__);
-    if (sslConn != pendingSslConn || state != SdkState::Connecting) {
-        // Late answer from an abandoned attempt, or the tunnel was stopped.
-        sslConn->CloseConn();
-        return;
-    }
-    pendingSslConn = nullptr;
-    serverConnected(sslConn);
-}
-
-void
-Sdk::SslConnectionFailed(net::SslNetworkConnectionPtr sslConn, pinggy::VoidPtr)
-{
-    LOGT("inside", __func__);
-    if (sslConn != pendingSslConn)
-        return;
-    failServerConnect("Unable to establish a secure connection to the server");
 }
 
 //Channel
@@ -839,139 +824,34 @@ Sdk::internalConnect()
 
     state = SdkState::Connecting;
 
-    // Non-blocking: TCP, then TLS in serverTcpConnected, then serverConnected.
-    // Only the DNS lookup inside Connect() still blocks, bounded by the system resolver.
-
-    // Before the connect, so Stop() can reach this thread during it.
     initiateNotificationChannel();
 
-    armConnectDeadline();
-
+    //TODO Change both the connect to non-blocking
     try {
         auto serverAddress = sdkConfig->serverAddress;
-        LOGD("Connecting to server", serverAddress->GetRawHost(), serverAddress->GetPortStr());
-        // false: no blocking connect in the constructor.
-        pendingTcpConn = net::NewNetworkConnectionImplPtr(serverAddress->GetRawHost(), serverAddress->GetPortStr(), false);
-        pendingTcpConn->SetPollController(pollController);
-        // May call back before returning, so nothing may follow it.
-        pendingTcpConn->ConnectAsync(thisPtr, nullptr, SERVER_CONNECT_TAG);
+        baseConnection = net::NewNetworkConnectionImplPtr(serverAddress->GetRawHost(), serverAddress->GetPortStr(), false);
+        baseConnection->SetPollController(pollController);
+
+        if (sdkConfig->ssl){
+            auto sslConnection = net::NewSslNetworkConnectionPtr(baseConnection, sdkConfig->sniServerName);
+            sslConnection->SetBaseCertificate(BASE_CERTIFICATE);
+            baseConnection = sslConnection;
+        }
+        baseConnection->SetConectTimeout(sdkConfig->GetConnectTimeout());
+        baseConnection->ConnectAsync(thisPtr, nullptr, BASE_CONNECTION);
     } catch (const std::exception &e) {
+        if (baseConnection) {
+            baseConnection->CloseConn();
+            baseConnection = nullptr;
+        }
         LOGE("Exception occurred: ", e.what());
-        failServerConnect(e.what());
-    }
-}
-
-void
-Sdk::serverTcpConnected(net::NetworkConnectionPtr netConn)
-{
-    if (netConn != pendingTcpConn || state != SdkState::Connecting) {
-        // Late answer from an abandoned attempt, or the tunnel was stopped.
-        netConn->CloseConn();
+        reconnectOrStopLoop(e.what());
         return;
     }
 
-    LOGD("TCP connection to server established");
-
-    if (!sdkConfig->ssl) {
-        pendingTcpConn = nullptr;
-        serverConnected(netConn);
-        return;
+    if (!baseConnection) {
+        reconnectOrStopLoop("Unable to connect");
     }
-
-    try {
-        auto sslConnection = net::NewSslNetworkConnectionPtr(netConn, sdkConfig->sniServerName);
-        sslConnection->SetBaseCertificate(BASE_CERTIFICATE);
-        sslConnection->SetPollController(pollController);
-        pendingSslConn = sslConnection;
-        pendingTcpConn = nullptr; // owned by sslConnection from here
-        sslConnection->ConnectAsync(thisPtr->DynamicPointerCast<net::SslConnectHandler>());
-    } catch (const std::exception &e) {
-        LOGE("Exception occurred: ", e.what());
-        failServerConnect(e.what());
-    }
-}
-
-void
-Sdk::serverConnected(net::NetworkConnectionPtr netConn)
-{
-    LOGD("Connected to server");
-
-    baseConnection = netConn;
-
-    state = SdkState::Connected;
-
-    baseConnection->SetPollController(pollController);
-
-    session = protocol::NewSessionPtr(baseConnection);
-    session->SetSessionVersion(PINGGY_SESSION_VERSION_1_02);
-    session->Start(thisPtr);
-    LOGT("Session Started");
-
-    state = SdkState::SessionInitiating;
-}
-
-void
-Sdk::failServerConnect(tString reason)
-{
-    disarmConnectDeadline();
-    closePendingServerConnections();
-
-    // Ignore duplicate or late reports; never reconnect a stopped tunnel.
-    if (state < SdkState::Connecting || state >= SdkState::ForwardingSucceeded)
-        return;
-
-    LOGE("Connection to server failed: ", reason);
-
-    releaseBaseConnection();
-
-    lastError = reason;
-    reconnectOrStopLoop(reason);
-}
-
-void
-Sdk::closePendingServerConnections()
-{
-    // Often called from inside a callback of the connection being closed, which
-    // keeps using the object after the callback returns. RetainObject keeps it
-    // alive until the current poll iteration ends.
-    if (pendingSslConn) {
-        if (pollController)
-            pollController->RetainObject(pendingSslConn);
-        pendingSslConn->DeregisterFDEvenHandler();
-        pendingSslConn->CloseConn();
-        pendingSslConn = nullptr;
-    }
-    if (pendingTcpConn) {
-        if (pollController)
-            pollController->RetainObject(pendingTcpConn);
-        pendingTcpConn->CancelConnect();
-        pendingTcpConn = nullptr;
-    }
-}
-
-void
-Sdk::armConnectDeadline()
-{
-    disarmConnectDeadline();
-    connectDeadlineTask = pollController->SetTimeout(SDK_CONNECT_DEADLINE, thisPtr, &Sdk::connectDeadlineReached);
-}
-
-void
-Sdk::disarmConnectDeadline()
-{
-    if (connectDeadlineTask) {
-        connectDeadlineTask->DisArm();
-        connectDeadlineTask = nullptr;
-    }
-}
-
-void
-Sdk::connectDeadlineReached()
-{
-    connectDeadlineTask = nullptr;
-    if (state < SdkState::Connecting || state >= SdkState::ForwardingSucceeded)
-        return;
-    failServerConnect("Timed out while connecting to the server");
 }
 
 bool
@@ -1014,9 +894,7 @@ Sdk::cleanup()
         keepAliveTask->DisArm();
         keepAliveTask = nullptr;
     }
-
-    disarmConnectDeadline();
-    closePendingServerConnections();
+    disarmEstablishTimer();
 
     if (session) {
         session->Cleanup();
@@ -1092,9 +970,7 @@ Sdk::stopWebDebugger()
 void
 Sdk::cleanupForReconnection()
 {
-    // For attempts that ended outside failServerConnect, e.g. server closed during auth.
-    disarmConnectDeadline();
-    closePendingServerConnections();
+    disarmEstablishTimer();
     sdkForwardings.clear();
     pendingRemoteForwardingRequestMap.clear();
     pendingAdditionalRemoteForwardingMap.clear();
@@ -1295,6 +1171,25 @@ Sdk::reconnectOrStopLoop(tString reason)
 }
 
 void
+Sdk::establishTimeoutOccured()
+{
+    establishTimer = nullptr;
+    if (state >= SdkState::ForwardingSucceeded)   // already established, stopped or ended
+        return;
+    LOGE("Timed out establishing tunnel (session/auth/forwarding)");
+    reconnectOrStopLoop("Timed out while establishing the tunnel");
+}
+
+void
+Sdk::disarmEstablishTimer()
+{
+    if (establishTimer) {
+        establishTimer->DisArm();
+        establishTimer = nullptr;
+    }
+}
+
+void
 Sdk::initiateReconnection()
 {
     LOGI("Reconnecting Now");
@@ -1310,6 +1205,7 @@ Sdk::releaseBaseConnection()
         keepAliveTask->DisArm();
         keepAliveTask = nullptr;
     }
+    disarmEstablishTimer();
 
     if (pollController && baseConnection) { //TODO I don't like this. However this best for the time being
         baseConnection->DeregisterFDEvenHandler();

@@ -661,6 +661,33 @@ pinggy_config_set_max_reconnect_attempts(pinggy_ref_t config, pinggy_uint16_t nu
 PINGGY_EXPORT pinggy_void_t
 pinggy_config_set_reconnect_interval(pinggy_ref_t config, pinggy_uint16_t interval);
 
+/**
+ * @brief Sets the server connect timeout (in milliseconds).
+ *
+ * Bounds the server connection attempt from the start of the TCP connect through
+ * completion of the TLS handshake. On timeout the attempt fails and (if auto
+ * reconnect is on) a reconnect is scheduled. The default is 30000 ms.
+ *
+ * @param config             Reference to the tunnel config object.
+ * @param connect_timeout_ms Connect timeout in milliseconds.
+ */
+PINGGY_EXPORT pinggy_void_t
+pinggy_config_set_connect_timeout_ms(pinggy_ref_t config, pinggy_uint32_t connect_timeout_ms);
+
+/**
+ * @brief Sets the tunnel-establish timeout (in milliseconds).
+ *
+ * Bounds the phase after the connection is up (TLS complete) through the primary
+ * forwarding: session initiation, authentication and the first forwarding. On
+ * timeout the attempt fails and (if auto reconnect is on) a reconnect is scheduled.
+ * The default is 30000 ms.
+ *
+ * @param config               Reference to the tunnel config object.
+ * @param establish_timeout_ms Establish timeout in milliseconds.
+ */
+PINGGY_EXPORT pinggy_void_t
+pinggy_config_set_establish_timeout_ms(pinggy_ref_t config, pinggy_uint32_t establish_timeout_ms);
+
 //====
 
 /**
@@ -981,6 +1008,22 @@ pinggy_config_get_max_reconnect_attempts(pinggy_ref_t config);
  */
 PINGGY_EXPORT pinggy_uint16_t
 pinggy_config_get_reconnect_interval(pinggy_ref_t config);
+
+/**
+ * @brief Retrieves the server connect timeout (in milliseconds) from the tunnel config.
+ * @param config  Reference to the tunnel config object.
+ * @return        The connect timeout in milliseconds.
+ */
+PINGGY_EXPORT pinggy_uint32_t
+pinggy_config_get_connect_timeout_ms(pinggy_ref_t config);
+
+/**
+ * @brief Retrieves the tunnel-establish timeout (in milliseconds) from the tunnel config.
+ * @param config  Reference to the tunnel config object.
+ * @return        The establish timeout in milliseconds.
+ */
+PINGGY_EXPORT pinggy_uint32_t
+pinggy_config_get_establish_timeout_ms(pinggy_ref_t config);
 
 //========
 

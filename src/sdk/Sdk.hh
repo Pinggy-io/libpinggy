@@ -18,7 +18,6 @@
 #define SRC_CPP_PUBLIC_SDK_SDK_HH_
 
 #include <net/ConnectionListener.hh>
-#include <net/SslNetworkConnection.hh>
 #include <Session.hh>
 #include <poll/PinggyPoll.hh>
 #include <mutex>
@@ -115,7 +114,6 @@ class Sdk:
         virtual public net::ConnectionListenerHandler,
         virtual public FDEventHandler,
         virtual public net::NonBlockingConnectEventHandler,
-        virtual public net::SslConnectHandler,
         virtual public protocol::ChannelEventHandler //this is for internal connection using portConfig
 {
 public:
@@ -241,17 +239,10 @@ public:
 
 //net::NonBlockingConnectEventHandler
     virtual len_t
-    HandleConnected(net::AsyncConnectNetworkConnectionPtr) override;
+    HandleConnected(net::DialableNetworkConnectionPtr) override;
 
     virtual len_t
-    HandleConnectionFailed(net::AsyncConnectNetworkConnectionPtr) override;
-
-//net::SslConnectHandler
-    virtual void
-    SslConnected(net::SslNetworkConnectionPtr sslConn, pinggy::VoidPtr) override;
-
-    virtual void
-    SslConnectionFailed(net::SslNetworkConnectionPtr sslConn, pinggy::VoidPtr) override;
+    HandleConnectionFailed(net::DialableNetworkConnectionPtr) override;
 
 //protocol::ChannelEventHandler
     virtual void
@@ -281,27 +272,6 @@ private:
 
     void
     internalConnect();
-
-    void
-    serverTcpConnected(net::NetworkConnectionPtr netConn);
-
-    void
-    serverConnected(net::NetworkConnectionPtr netConn);
-
-    void
-    failServerConnect(tString reason);
-
-    void
-    closePendingServerConnections();
-
-    void
-    armConnectDeadline();
-
-    void
-    disarmConnectDeadline();
-
-    void
-    connectDeadlineReached();
 
     bool
     startPollingInCurrentThread();
@@ -364,12 +334,19 @@ private:
     reconnectOrStopLoop(tString reason);
 
     void
+    establishTimeoutOccured();
+
+    void
+    disarmEstablishTimer();
+
+    void
     initiateReconnection();
 
     void
     releaseBaseConnection();
 
-    net::NetworkConnectionPtr   baseConnection;
+    net::DialableNetworkConnectionPtr
+                                baseConnection;
     common::PollControllerPtr   pollController;
     protocol::SessionPtr        session;
     bool                        running;
@@ -405,14 +382,8 @@ private:
                                 sdkForwardings;
 
     common::PollableTaskPtr     keepAliveTask;
+    common::PollableTaskPtr     establishTimer;
     tInt16                      reconnectCounter;
-
-    // Server connection being set up; callbacks for any other connection are stale.
-    net::NetworkConnectionImplPtr
-                                pendingTcpConn;
-    net::SslNetworkConnectionPtr
-                                pendingSslConn;
-    common::PollableTaskPtr     connectDeadlineTask;
 
     bool                        usagesRunning;
     tString                     greetingMsgs;

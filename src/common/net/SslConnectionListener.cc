@@ -96,10 +96,19 @@ DefineMakeSharedPtr(PendingSsl);
 
 
 static int
-serverNameCallback(SSL *ssl, int *al, void *arg)
+serverNameCallback(SSL *ssl, int *al, void *arg) noexcept
 {
     SslConnectionListener *sslCon = (SslConnectionListener *)arg;
-    return sslCon->ServerNameCallback(ssl, al);
+    if (!sslCon)
+        return SSL_TLSEXT_ERR_OK;
+    try {
+        return sslCon->ServerNameCallback(ssl, al);
+    } catch (const std::exception &e) {
+        LOGE("Exception in SNI servername callback, using default certificate: ", e.what());
+    } catch (...) {
+        LOGE("Unknown exception in SNI servername callback, using default certificate");
+    }
+    return SSL_TLSEXT_ERR_OK;
 }
 
 static int
@@ -727,7 +736,7 @@ SslConnectionListener::ServerNameCallback(SSL *ssl, int *)
     }
     auto serverName = NormalizeDomainName(tString(sn));
     bool found = false;
-    reloadMutex.lock();
+    std::lock_guard<std::mutex> reloadLock(reloadMutex);
     if (sslCtxs.find(serverName) != sslCtxs.end()) {
         auto ctx = sslCtxs[serverName];
         if (ctx) {
@@ -761,9 +770,6 @@ SslConnectionListener::ServerNameCallback(SSL *ssl, int *)
     if (!found) {
         LOGE("Certificate for `" + serverName + "` not found. Using the default");
     }
-
-    reloadMutex.unlock();
-
 
     return SSL_TLSEXT_ERR_OK;
 }

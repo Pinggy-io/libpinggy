@@ -319,8 +319,9 @@ SslNetworkConnection::beginConnect()
 {
     // One budget for the whole connect: underlying TCP connect + TLS handshake.
     auto pollController = GetPollController();
-    if (pollController)
-        connectTimer = pollController->SetTimeout(connectionTimeout, thisPtr, &SslNetworkConnection::connectTimeoutOccured);
+    if (!pollController)
+        throw CannotConnectException("Poll controller not set for async connect");
+    connectTimer = pollController->SetTimeout(connectionTimeout, thisPtr, &SslNetworkConnection::connectTimeoutOccured);
 
     try {
         if (netConn && netConn->IsConnected()) {
@@ -328,7 +329,7 @@ SslNetworkConnection::beginConnect()
             return;
         }
 
-        auto asyncConn = netConn ? netConn->DynamicPointerCast<AsyncConnectNetworkConnection>() : nullptr;
+        auto asyncConn = netConn ? netConn->DynamicPointerCast<DialableNetworkConnection>() : nullptr;
         if (!asyncConn)
             throw CannotConnectException("Underlying connection is not connected and cannot connect asynchronously");
 
@@ -377,7 +378,7 @@ SslNetworkConnection::startSslHandshake()
 #undef CloseAndFreeFailedConnect
 
 len_t
-SslNetworkConnection::HandleConnected(AsyncConnectNetworkConnectionPtr)
+SslNetworkConnection::HandleConnected(DialableNetworkConnectionPtr)
 {
     LOGT("Underlying TCP connected, starting TLS handshake: ", netConn);
     try {
@@ -391,7 +392,7 @@ SslNetworkConnection::HandleConnected(AsyncConnectNetworkConnectionPtr)
 }
 
 len_t
-SslNetworkConnection::HandleConnectionFailed(AsyncConnectNetworkConnectionPtr)
+SslNetworkConnection::HandleConnectionFailed(DialableNetworkConnectionPtr)
 {
     LOGD("Underlying TCP connect failed before TLS: ", netConn);
     fireConnectionFailed();
@@ -430,7 +431,7 @@ void
 SslNetworkConnection::SetConectTimeout(tDuration timeout)
 {
     connectionTimeout = timeout;
-    auto asyncConn = netConn ? netConn->DynamicPointerCast<AsyncConnectNetworkConnection>() : nullptr;
+    auto asyncConn = netConn ? netConn->DynamicPointerCast<DialableNetworkConnection>() : nullptr;
     if (asyncConn)
         asyncConn->SetConectTimeout(timeout);
 }
@@ -442,15 +443,8 @@ SslNetworkConnection::connectTimeoutOccured()
     if (connected || asyncConnectCompleted)
         return;
     LOGD("Connect (TCP+TLS) timed out for: ", netConn);
-    if (ssl) {
-        DeregisterFDEvenHandler();
-    } else if (netConn && !netConn->IsConnected()) {
-        auto asyncConn = netConn->DynamicPointerCast<AsyncConnectNetworkConnection>();
-        if (asyncConn)
-            asyncConn->CancelConnect();
-    }
-    CloseConn();
     fireConnectionFailed();
+    CloseConn();
 }
 
 void
@@ -460,24 +454,6 @@ SslNetworkConnection::disarmConnectTimer()
         connectTimer->DisArm();
         connectTimer = nullptr;
     }
-}
-
-void
-SslNetworkConnection::CancelConnect()
-{
-    disarmConnectTimer();
-    if (ssl) {
-        DeregisterFDEvenHandler();
-    } else if (netConn && !netConn->IsConnected()) {
-        auto asyncConn = netConn->DynamicPointerCast<AsyncConnectNetworkConnection>();
-        if (asyncConn)
-            asyncConn->CancelConnect();
-    }
-    asyncConnectHandler       = nullptr;
-    nonBlockingConnectHandler = nullptr;
-    asyncConnectPtr           = nullptr;
-    connectEventTag           = "";
-    CloseConn();
 }
 
 ssize_t
@@ -643,7 +619,12 @@ SslNetworkConnection::SslError(int len)
 int
 SslNetworkConnection::CloseNClear(tString location)
 {
+    // Closing cancels an in-progress connect: drop the timer, the TLS-handshake
+    // poll handler, and the underlying connection (whose close cancels its own connect).
+    disarmConnectTimer();
     if(ssl) {
+        if (netConn)
+            DeregisterFDEvenHandler();
         auto ctx = SSL_get_SSL_CTX(ssl);
         SSL_free(ssl);         /* release SSL state */
         if (privateCtx)
@@ -654,6 +635,11 @@ SslNetworkConnection::CloseNClear(tString location)
         netConn->CloseConn(location);
         // netConn = nullptr;
     }
+    // Drop the pending callback state so a cancel does not keep a handler->self cycle alive.
+    asyncConnectHandler       = nullptr;
+    nonBlockingConnectHandler = nullptr;
+    asyncConnectPtr           = nullptr;
+    connectEventTag           = "";
     return 0;
 }
 
@@ -818,8 +804,8 @@ SslNetworkConnection::handleFD()
             default:
                 LOGE("Cannot connect as unknown error: ", sslErr, reason, sysErr, netConn);
                 DeregisterFDEvenHandler();
-                CloseConn();
                 fireConnectionFailed();
+                CloseConn();
             }
             return ret;
         }

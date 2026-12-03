@@ -41,7 +41,7 @@ public:
 };
 DeclareSharedPtr(SslConnectHandler);
 
-class SslNetworkConnection: public AsyncConnectNetworkConnection, public virtual FDEventHandler, public virtual NonBlockingConnectEventHandler
+class SslNetworkConnection: public DialableNetworkConnection, public virtual FDEventHandler, public virtual NonBlockingConnectEventHandler
 {
 public:
     SslNetworkConnection(NetworkConnectionPtr netConn, tString serverName);
@@ -82,12 +82,9 @@ public:
     virtual void
     ConnectAsync(SslConnectHandlerPtr connectHandler, pinggy::VoidPtr ptr = nullptr, tString tag = "") final;
 
-    //AsyncConnectNetworkConnection
+    //DialableNetworkConnection
     virtual void
     ConnectAsync(NonBlockingConnectEventHandlerPtr handler, pinggy::VoidPtr ptr = nullptr, tString tag = "") override;
-
-    virtual void
-    CancelConnect() override;
 
     virtual pinggy::VoidPtr
     GetConnectEventPtr() override
@@ -181,10 +178,10 @@ public:
 
     //NonBlockingConnectEventHandler: callbacks for the underlying async TCP connect
     virtual len_t
-    HandleConnected(AsyncConnectNetworkConnectionPtr) override;
+    HandleConnected(DialableNetworkConnectionPtr) override;
 
     virtual len_t
-    HandleConnectionFailed(AsyncConnectNetworkConnectionPtr) override;
+    HandleConnectionFailed(DialableNetworkConnectionPtr) override;
 
     class SslNetworkConnectionException: public std::exception
     {
