@@ -18,7 +18,6 @@
 #define SRC_CPP_PUBLIC_SDK_SDK_HH_
 
 #include <net/ConnectionListener.hh>
-#include <net/SslNetworkConnection.hh>
 #include <Session.hh>
 #include <poll/PinggyPoll.hh>
 #include <mutex>
@@ -115,7 +114,6 @@ class Sdk:
         virtual public net::ConnectionListenerHandler,
         virtual public FDEventHandler,
         virtual public net::NonBlockingConnectEventHandler,
-        virtual public net::SslConnectHandler,
         virtual public protocol::ChannelEventHandler //this is for internal connection using portConfig
 {
 public:
@@ -128,7 +126,7 @@ public:
     Start(bool block = true);
 
     bool
-    Stop();
+    Stop(bool block = false);
 
     bool
     ResumeTunnel(tInt32 timeout = -1);
@@ -241,17 +239,10 @@ public:
 
 //net::NonBlockingConnectEventHandler
     virtual len_t
-    HandleConnected(net::NetworkConnectionImplPtr) override;
+    HandleConnected(net::DialableNetworkConnectionPtr) override;
 
     virtual len_t
-    HandleConnectionFailed(net::NetworkConnectionImplPtr) override;
-
-//net::SslConnectHandler
-    virtual void
-    SslConnected(net::SslNetworkConnectionPtr sslConn, pinggy::VoidPtr) override;
-
-    virtual void
-    SslConnectionFailed(net::SslNetworkConnectionPtr sslConn, pinggy::VoidPtr) override;
+    HandleConnectionFailed(net::DialableNetworkConnectionPtr) override;
 
 //protocol::ChannelEventHandler
     virtual void
@@ -281,27 +272,6 @@ private:
 
     void
     internalConnect();
-
-    void
-    serverTcpConnected(net::NetworkConnectionImplPtr netConn);
-
-    void
-    serverConnected(net::NetworkConnectionPtr netConn);
-
-    void
-    failServerConnect(tString reason);
-
-    void
-    closePendingServerConnections();
-
-    void
-    armConnectDeadline();
-
-    void
-    disarmConnectDeadline();
-
-    void
-    connectDeadlineReached();
 
     bool
     startPollingInCurrentThread();
@@ -333,6 +303,9 @@ private:
     bool
     resumeWithLock(tString funcName, tInt32 timeout);
 
+    bool
+    stopWithLock();
+
     void
     setupLocalChannelNGetData(port_t port, tString tag);
 
@@ -348,6 +321,9 @@ private:
     void
     releaseAccessLock();
 
+    bool
+    isSameThread();
+
     void
     internalRequestAdditionalRemoteForwarding(SdkForwardingPtr forwarding);
 
@@ -358,12 +334,19 @@ private:
     reconnectOrStopLoop(tString reason);
 
     void
+    establishTimeoutOccured();
+
+    void
+    disarmEstablishTimer();
+
+    void
     initiateReconnection();
 
     void
     releaseBaseConnection();
 
-    net::NetworkConnectionPtr   baseConnection;
+    net::DialableNetworkConnectionPtr
+                                baseConnection;
     common::PollControllerPtr   pollController;
     protocol::SessionPtr        session;
     bool                        running;
@@ -383,6 +366,8 @@ private:
     std::mutex                  lockAccess;
     std::mutex                  reconnectLock; //we cannot use lock access as it will be used somewhere else
     SemaphorePtr                semaphore;
+    std::mutex                  diffThreadMutex;
+    SemaphorePtr                diffThreadSyncSemaphore;
     net::NetworkConnectionPtr   notificationConn;
     net::NetworkConnectionPtr   _notificateMonitorConn;
 
@@ -397,14 +382,8 @@ private:
                                 sdkForwardings;
 
     common::PollableTaskPtr     keepAliveTask;
+    common::PollableTaskPtr     establishTimer;
     tInt16                      reconnectCounter;
-
-    // Server connection being set up; callbacks for any other connection are stale.
-    net::NetworkConnectionImplPtr
-                                pendingTcpConn;
-    net::SslNetworkConnectionPtr
-                                pendingSslConn;
-    common::PollableTaskPtr     connectDeadlineTask;
 
     bool                        usagesRunning;
     tString                     greetingMsgs;

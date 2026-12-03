@@ -81,6 +81,14 @@ struct PendingSsl : virtual public pinggy::SharedObject {
     NetworkConnectionPtr        netConn;
     pinggy::VoidPtr             ptr;
 
+    void
+    reset()
+    {
+        ssl = NULL;
+        netConn = nullptr;
+        ptr = nullptr;
+    }
+
     DefineMandatoryFileLocalClassFunctionsWOSuper(PendingSsl);
 };
 DefineMakeSharedPtr(PendingSsl);
@@ -88,10 +96,93 @@ DefineMakeSharedPtr(PendingSsl);
 
 
 static int
-serverNameCallback(SSL *ssl, int *al, void *arg)
+serverNameCallback(SSL *ssl, int *al, void *arg) noexcept
 {
     SslConnectionListener *sslCon = (SslConnectionListener *)arg;
-    return sslCon->ServerNameCallback(ssl, al);
+    if (!sslCon)
+        return SSL_TLSEXT_ERR_OK;
+    try {
+        return sslCon->ServerNameCallback(ssl, al);
+    } catch (const std::exception &e) {
+        LOGE("Exception in SNI servername callback, using default certificate: ", e.what());
+    } catch (...) {
+        LOGE("Unknown exception in SNI servername callback, using default certificate");
+    }
+    return SSL_TLSEXT_ERR_OK;
+}
+
+static int
+alpnSelectCb(
+    SSL *ssl,
+    const unsigned char **out,
+    unsigned char *outlen,
+    const unsigned char *client_protos,
+    unsigned int client_protos_len,
+    void *arg)
+{
+    bool allowHttp2 = false;
+    SslConnectionListener *sslCon = (SslConnectionListener *)arg;
+    if (sslCon && sslCon->IsHttp2Allowed()) {
+        allowHttp2 = true;
+    }
+    static const unsigned char server_protos[] = {
+        2, 'h', '2',
+        8, 'h', 't', 't', 'p', '/', '1', '.', '1'
+    };
+
+    static const unsigned char server_protos_http1[] = {
+        8, 'h', 't', 't', 'p', '/', '1', '.', '1'
+    };
+
+    if (client_protos_len == 0)
+        return SSL_TLSEXT_ERR_ALERT_FATAL;
+
+    int ret = 0;
+    if (allowHttp2) {
+        ret = SSL_select_next_proto(
+            (unsigned char **)out,
+            outlen,
+            server_protos,
+            sizeof(server_protos),
+            client_protos,
+            client_protos_len
+        );
+    } else {
+        ret = SSL_select_next_proto(
+            (unsigned char **)out,
+            outlen,
+            server_protos_http1,
+            sizeof(server_protos_http1),
+            client_protos,
+            client_protos_len
+        );
+    }
+
+    if (ret == OPENSSL_NPN_NEGOTIATED)
+        return SSL_TLSEXT_ERR_OK;
+
+    return SSL_TLSEXT_ERR_NOACK;
+}
+
+static void
+freeSslContexts(SSL_CTX *&defaultCtx,
+                std::map<SSL_CTX *, CertificateFileDetailPtr> &certificatePaths,
+                std::map<tString, SSL_CTX *> &sslCtxs,
+                std::map<tString, SSL_CTX *> &wildCardSslCtxs)
+{
+    bool defaultFreed = false;
+    for (auto &detail : certificatePaths) {
+        if (detail.first == defaultCtx)
+            defaultFreed = true;
+        SSL_CTX_free(detail.first);
+    }
+    certificatePaths.clear();
+    sslCtxs.clear();
+    wildCardSslCtxs.clear();
+
+    if (defaultCtx && !defaultFreed)
+        SSL_CTX_free(defaultCtx);
+    defaultCtx = NULL;
 }
 //==========
 SslConnectionListener::SslConnectionListener():
@@ -121,22 +212,30 @@ SslConnectionListener::SslConnectionListener(ConnectionListenerPtr connListener)
         initiated(false),
         selfSignedPkey(NULL)
 {
-    // Although it is not wise to call virtual function from constructor,
-    //it is okay here as SetConnTypeForChild defined in base class
-    //ConnectionListener
-    SetConnTypeForChild(connListener->ConnTypeForChild());
+}
+
+void SslConnectionListener::__Init()
+{
+    ConnectionListener::__Init();
+    if (connectionListener)
+        SetConnTypeForChild(connectionListener->ConnTypeForChild());
 }
 
 SslConnectionListener::~SslConnectionListener()
 {
-    if(defaultCtx) {
-        SSL_CTX_free(defaultCtx);         /* I no longer require ssl context */
-        defaultCtx = NULL;
-    }
+    freeSslContexts(defaultCtx, certificatePaths, sslCtxs, wildCardSslCtxs);
     if (selfSignedPkey) {
         EVP_PKEY_free(selfSignedPkey);
         selfSignedPkey = NULL;
     }
+}
+
+void
+SslConnectionListener::SetAcceptSslAsyncTimeout(tDuration ms)
+{
+    if (ms < SECOND)
+        ABORT_WITH_MSG("AcceptSslAsyncTimeout should atleast be 1000 ms");
+    acceptAsyncTimeout = ms;
 }
 
 void
@@ -145,7 +244,7 @@ SslConnectionListener::InitiateSSL(tString keyPath, tString chainPath)
     if (initiated) {
         ABORT_WITH_MSG("You cannot initiate it twice");
     }
-    // initServerCTX();
+
     loadDefaultCertificate(keyPath, chainPath); /* load certs */
     initiated = true;
 }
@@ -159,8 +258,12 @@ void SslConnectionListener::InitiateSSLSelfSigned(tString domain)
     initiated = true;
 }
 
-bool
-SslConnectionListener::StartListening()
+void SslConnectionListener::SetHttp2Allowed(bool val)
+{
+    allowHttp2 = val;
+}
+
+bool SslConnectionListener::StartListening()
 {
 //    InitiateSSL();
     if (!initiated) {
@@ -292,16 +395,27 @@ SslConnectionListener::handleFDWPtr(PollableFDPtr pollableFD, pinggy::VoidPtr pt
         netConn->DeregisterFDEvenHandler();
         netConn->CloseConn();
         SSL_free(sslPtr->ssl);
+        sslPtr->reset();
         break;
     case 1:
         {
             netConn->DeregisterFDEvenHandler();
+            bool isH2 = false;
+            {
+                const unsigned char *proto;
+                unsigned int protoLen;
+
+                SSL_get0_alpn_selected(sslPtr->ssl, &proto, &protoLen);
+                isH2 = (protoLen == 2 && memcmp(proto, "h2", 2) == 0);
+            }
             auto newNetConn = NEW_SSL_NETWORKCONNECTION_PTR(sslPtr->ssl, sslPtr->netConn);
             LOGT("Accepted as ssl: fd:", newNetConn->GetFd());
             auto connType = sslPtr->netConn->ConnType();
             connType.ContentType = ConnType_Cnt_Unknown;
             newNetConn->SetConnType(connType);
+            newNetConn->isH2 = isH2; //TODO modify to a function
             handler->HandleAcceptedSslConnection(newNetConn, sslPtr->ptr);
+            sslPtr->reset();
         }
         break;
     default:
@@ -325,6 +439,7 @@ SslConnectionListener::handleFDWPtr(PollableFDPtr pollableFD, pinggy::VoidPtr pt
                 netConn->DeregisterFDEvenHandler();
                 netConn->CloseConn();
                 SSL_free(sslPtr->ssl);
+                sslPtr->reset();
             }
         }
     }
@@ -348,6 +463,9 @@ SslConnectionListener::HandleFDErrorWPtr(PollableFDPtr pollableFD, pinggy::VoidP
 {
     pollableFD->DeregisterFDEvenHandler();
     pollableFD->CloseConn();
+    auto sslPtr = ptr->DynamicPointerCast<PendingSsl>();
+    SSL_free(sslPtr->ssl);
+    sslPtr->reset();
     return 0;
 }
 
@@ -387,6 +505,8 @@ SslConnectionListener::AcceptSslAsync(NetworkConnectionPtr netConn, pinggy::Void
     sslPtr->netConn = netConn;
     sslPtr->ptr = ptr;
     netConn->RegisterFDEvenHandler(thisPtr, sslPtr);
+    auto pollController = netConn->GetPollController();
+    pollController->SetTimeout(acceptAsyncTimeout, thisPtr, &SslConnectionListener::acceptSslAsyncTimeoutHandler, sslPtr->DynamicPointerCast<SharedObject>());
     LOGT("Registered for Async SSL", netConn->GetFd());
 }
 
@@ -404,6 +524,8 @@ SSL_CTX *SslConnectionListener::initServerCTX()
     }
     SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION);
     SSL_CTX_set_max_proto_version(ctx, TLS1_3_VERSION);
+
+    SSL_CTX_set_alpn_select_cb(ctx, alpnSelectCb, this); //this is risky. But have to work with it.
 
     return ctx;
 }
@@ -469,6 +591,7 @@ void SslConnectionListener::loadSelfSignedCertificate(tString domain)
     // Use cert + key in memory
     SSL_CTX_use_certificate(defaultCtx, cert);
     SSL_CTX_use_PrivateKey(defaultCtx, pkey);
+    X509_free(cert);
 
     // Verify key matches cert
     if (!SSL_CTX_check_private_key(defaultCtx)) {
@@ -613,7 +736,7 @@ SslConnectionListener::ServerNameCallback(SSL *ssl, int *)
     }
     auto serverName = NormalizeDomainName(tString(sn));
     bool found = false;
-    reloadMutex.lock();
+    std::lock_guard<std::mutex> reloadLock(reloadMutex);
     if (sslCtxs.find(serverName) != sslCtxs.end()) {
         auto ctx = sslCtxs[serverName];
         if (ctx) {
@@ -648,9 +771,6 @@ SslConnectionListener::ServerNameCallback(SSL *ssl, int *)
         LOGE("Certificate for `" + serverName + "` not found. Using the default");
     }
 
-    reloadMutex.unlock();
-
-
     return SSL_TLSEXT_ERR_OK;
 }
 
@@ -662,10 +782,7 @@ SslConnectionListener::CloseNClear(tString location)
         connectionListener->CloseConn(location);
         connectionListener = nullptr;
     }
-    if(defaultCtx) {
-        SSL_CTX_free(defaultCtx);         /* I no longer require ssl context */
-        defaultCtx = NULL;
-    }
+    freeSslContexts(defaultCtx, certificatePaths, sslCtxs, wildCardSslCtxs);
     if(threadPoolPtr) {
         threadPoolPtr->Stop();
     }
@@ -684,6 +801,20 @@ SslConnectionListener::GetFd()
     if(!connectionListener)
         return InValidSocket;
     return connectionListener->GetFd();
+}
+
+void
+SslConnectionListener::acceptSslAsyncTimeoutHandler(tVoidPtr ptr)
+{
+    auto sslPtr = ptr->DynamicPointerCast<PendingSsl>();
+    if (!sslPtr)
+        return;
+    if (sslPtr->netConn == nullptr)
+        return;
+    sslPtr->netConn->DeregisterFDEvenHandler();
+    sslPtr->netConn->CloseConn();
+    SSL_free(sslPtr->ssl);
+    sslPtr->reset();
 }
 
 port_t

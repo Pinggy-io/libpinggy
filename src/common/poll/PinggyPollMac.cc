@@ -111,6 +111,15 @@ tInt32 PollControllerLinux::PollOnce(tInt32 argTimeout)
         return -1;
     }
 
+    if (nfds > 0) {
+        if ((int)eventGen.size() < nfds)
+            eventGen.resize(nfds);
+        for (int n = 0; n < nfds; ++n) {
+            auto it = socketState.find((sock_t)pollEvents[n].ident);
+            eventGen[n] = (it != socketState.end()) ? it->second->gen : 0;
+        }
+    }
+
     ExecuteCurrentTasks();
 
     if (nfds > 0) { //if timeout happen, kqueue return 0
@@ -147,6 +156,10 @@ tInt32 PollControllerLinux::PollOnce(tInt32 argTimeout)
                     socketState.erase(eventFd);
                 continue;
             }
+            if(socketState[eventFd]->gen != eventGen[n]) {
+                newDummyPoll.erase(eventFd);
+                continue;
+            }
             newDummyPoll.erase(eventFd);
             socketState[eventFd]->dummyIn = false;
             socketState[eventFd]->dummyOut = false;
@@ -169,11 +182,8 @@ tInt32 PollControllerLinux::PollOnce(tInt32 argTimeout)
                 continue;
 
             if(socketState[eventFd]->in) {
-                fds[eventFd]->HandlePollRecv();
                 socketState[eventFd]->dummyIn = false;
-            } else {
-                dummyReadPoll.insert(eventFd);
-                socketState[eventFd]->dummyOut = false;
+                fds[eventFd]->HandlePollRecv();
             }
         }
 

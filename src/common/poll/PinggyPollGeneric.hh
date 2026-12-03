@@ -103,6 +103,7 @@ private:
                                 fds;
     std::map<sock_t, FdMetaDataPtr>
                                 socketState;
+    tUint64                     fdRegSeq = 0;
 
     tPollFd                    *pollEvents;
     int16_t                     capaPollEvents;
@@ -111,6 +112,7 @@ private:
     int16_t                     capaPollEventsForIterator;
     int16_t                     numPollEventsForIterator;
     bool                        reinit;
+    std::vector<tUint64>        eventGen;
 
     std::set<sock_t>            dummyReadPoll;
     std::set<PollEventHandlerPtr>

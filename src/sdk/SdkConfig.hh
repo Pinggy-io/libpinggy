@@ -20,6 +20,7 @@
 #include <utils/Utils.hh>
 #include <vector>
 #include <utils/TunnelCommon.hh>
+#include <platform/Time.hh>
 
 namespace sdk
 {
@@ -107,6 +108,12 @@ struct SDKConfig: virtual public pinggy::SharedObject
 
     tUint16
     GetAutoReconnectInterval()  { return autoReconnectInterval; }
+
+    tDuration
+    GetConnectTimeout()         { return connectTimeout; } //bounds TCP connect + TLS handshake
+
+    tDuration
+    GetEstablishTimeout()       { return establishTimeout; } //bounds session init + auth + primary forwarding
 
     tString //json
     GetForwardings();
@@ -200,6 +207,14 @@ struct SDKConfig: virtual public pinggy::SharedObject
     void
     SetAutoReconnectInterval(tUint16 autoReconnectInterval)
                                 { isAllowed(); this->autoReconnectInterval = autoReconnectInterval > 1 ? autoReconnectInterval : 1; }
+
+    void
+    SetConnectTimeout(tDuration connectTimeout)
+                                { isAllowed(); this->connectTimeout = connectTimeout; }
+
+    void
+    SetEstablishTimeout(tDuration establishTimeout)
+                                { isAllowed(); this->establishTimeout = establishTimeout; }
 
     void
     AddForwarding(tString forwardingType, tString bindingUrl, tString forwardTo);
@@ -310,6 +325,8 @@ private:
     bool                        autoReconnect;
     tUint16                     maxReconnectAttempts;
     tUint16                     autoReconnectInterval;
+    tDuration                   connectTimeout;
+    tDuration                   establishTimeout;
 
     //Other argument options
     std::vector<HeaderModPtr>   headerManipulations;

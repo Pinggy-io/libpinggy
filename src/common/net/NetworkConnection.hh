@@ -31,8 +31,7 @@
 #include <utils/RawData.hh>
 #include <utils/JsonH.hh>
 #include <tuple>
-
-#include "ConFlags.hh"
+#include <net/ConnectionProperties.hh>
 
 namespace net {
 
@@ -58,75 +57,7 @@ private:
     NetworkConnectionPtr        netConn;
 };
 
-enum ProbedConnType {
-    ProbedConnType_Unknown  = 0,
-    ProbedConnType_SSH      = ((tUint64)1)<<0, //Okay to use for client
-    ProbedConnType_SSL      = ((tUint64)1)<<1, //Okay to use for client
-    ProbedConnType_HTTP     = ((tUint64)1)<<2,
-    ProbedConnType_PINGGY   = ((tUint64)1)<<3, //Okay to use for client
-    ProbedConnType_RELAY    = ((tUint64)1)<<4,
-};
-
 extern "C" {
-
-enum tConnType_Handler : tUint8 {
-    ConnType_H_Visitor,
-    ConnType_H_Client,
-};
-
-enum tConnType_Src : tUint8 {
-    ConnType_Src_Plain,
-    ConnType_Src_ConnectProxy,
-    ConnType_Src_Relay,
-    ConnType_Src_SSClient,
-    ConnType_Src_Local,
-    ConnType_Src_Redirect,
-    ConnType_Src_Dashboard,
-    ConnType_Src_BashUsages
-};
-
-enum tConnType_Cnt : tUint8 {
-    ConnType_Cnt_Unknown,
-    ConnType_Cnt_Http,        //It is a http connection
-    ConnType_Cnt_Tls,         //It is a tls connection
-    ConnType_Cnt_Ssh,         //connection starts with ssh
-    ConnType_Cnt_Pinggy,      //connection starts with PINGGY
-    ConnType_Cnt_Relay,       //connection starts with RLPINGGY
-    ConnType_Cnt_ConnectProxy,
-};
-
-enum tConnType_Prt : tUint8 {
-    ConnType_Prt_Unknown,
-    ConnType_Prt_Tcp,
-    ConnType_Prt_Udp,
-    ConnType_Prt_Uds,
-};
-
-union tConnType {
-    struct {
-        tUint8                  Enabled:1; // 1
-
-        tUint8                  padding1:1; // 2
-
-        tConnType_Handler       HandlerType:2; // 4
-
-        tUint8                  padding2:4; // 8
-
-        tConnType_Src           SourceType:5; // 13
-
-        tUint8                  padding5:3; // 16
-
-        tConnType_Cnt           ContentType:5; // 21
-
-        tUint8                  padding6:3; // 24
-
-        tConnType_Prt           ProtocolType:4; //28
-
-    };
-    tUint64                     Raw;
-};
-
-static_assert(sizeof(tConnType) == 8, "Size of tConnType must be 8 bytes");
 
 #define ADDRESS_METADATA_SIZE           128
 #define NETWORK_METADATA_SIZE           512
@@ -409,10 +340,13 @@ public:
     TryAgain() = 0;
 
     virtual const AddressMetadata //Not required in public
-    GetAddressMetadata();
+    GetAddressMetadata(tUint32 flags = 0);
+
+#define M_CONNECTIONMETADATA_DEFAULT_IDENTIFIER "PINGGY"
+#define M_CONNECTIONMETADATA_DEFAULT_SERVERNAME ""
 
     virtual const ConnectionMetadata //Not required in public
-    GetConnectionMetadata(tString indentifier = "PINGGY", tString serverName="");
+    GetConnectionMetadata(tString indentifier = M_CONNECTIONMETADATA_DEFAULT_IDENTIFIER, tString serverName=M_CONNECTIONMETADATA_DEFAULT_SERVERNAME, tUint32 flags = 0);
 
     virtual bool
     IsConnected() final         { return GetState().Connected; }
@@ -429,6 +363,32 @@ public:
     virtual void
     SetConnType(tConnType connType)
                                 { this->connType = connType; }
+#define M_UPDATE_CONNTYPE2(x, y) UpdateConnType( \
+    [](auto &x){y;} \
+);
+#define M_UPDATE_CONNTYPE(x) UpdateConnType( \
+    [](auto &connType){x;} \
+);
+    template <typename Operation>
+    void UpdateConnType(Operation&& operation)
+    {
+        static_assert(
+            std::is_invocable_v<Operation&, tConnType&>,
+            "Operation must accept tConnType&"
+        );
+
+        static_assert(
+            std::is_same_v<
+                std::invoke_result_t<Operation&, tConnType&>,
+                void
+            >,
+            "Operation must return void"
+        );
+
+        tConnType x = ConnType();
+        std::invoke(std::forward<Operation>(operation), x);
+        SetConnType(x);
+    }
 
     virtual void
     Repr(std::ostream &os) override;
@@ -438,6 +398,7 @@ private:
 };
 
 
+DeclareClassWithSharedPtr(DialableNetworkConnection);
 DeclareClassWithSharedPtr(NetworkConnectionImpl);
 abstract class NonBlockingConnectEventHandler: public virtual pinggy::SharedObject {
 public:
@@ -446,16 +407,39 @@ public:
                                 { }
 
     virtual len_t
-    HandleConnected(NetworkConnectionImplPtr)
+    HandleConnected(DialableNetworkConnectionPtr)
                                 { return 0; }
 
     virtual len_t
-    HandleConnectionFailed(NetworkConnectionImplPtr)
+    HandleConnectionFailed(DialableNetworkConnectionPtr)
                                 { return 0; }
 };
 DeclareSharedPtr(NonBlockingConnectEventHandler);
 
-class NetworkConnectionImpl: public NetworkConnection
+abstract class DialableNetworkConnection : public virtual NetworkConnection {
+public:
+    virtual void
+    ConnectAsync(NonBlockingConnectEventHandlerPtr handler, pinggy::VoidPtr ptr = nullptr, tString tag = "") = 0;
+
+    virtual pinggy::VoidPtr
+    GetConnectEventPtr() = 0;
+
+    template<typename T>
+    void
+    GetConnectEventPtr(std::shared_ptr<T> &ptr)
+                                { ptr = GetConnectEventPtr()->DynamicPointerCast<T>(); }
+
+    virtual tString
+    GetConnectEventTag() = 0;
+
+    virtual tString
+    GetConnectToAddr()          { return ""; }
+
+    virtual void
+    SetConectTimeout(tDuration timeout) = 0;
+};
+
+class NetworkConnectionImpl: public DialableNetworkConnection
 {
 public:
     NetworkConnectionImpl(tString host, tString port, bool blockingConnect=true);
@@ -472,7 +456,7 @@ public:
     __Init() override;
 
     virtual tString
-    GetConnectToAddr()          { return hostToConnect + ":" + portToConnect; }
+    GetConnectToAddr() override { return hostToConnect + ":" + portToConnect; }
 
     virtual ssize_t
     Read(void *buf, size_t nbyte, int flags = 0) override;
@@ -496,6 +480,10 @@ public:
     virtual void
     SetSendTimeoutms(uint16_t timeout) override
                                 { set_send_timeout_ms(fd, timeout); }
+
+    virtual void
+    SetConectTimeout(tDuration timeout) override
+                                { connectionTimeout = timeout; }
 
     virtual int
     SslError(int ret) override;
@@ -543,26 +531,18 @@ public:
 
 
     virtual void
-    Connect(NonBlockingConnectEventHandlerPtr handler, pinggy::VoidPtr ptr = nullptr, tString tag = "");
-
-    // Abandons a connect started with Connect(); no callback fires afterwards.
-    // Safe to call when no connect is in progress.
-    void
-    CancelConnect();
+    ConnectAsync(NonBlockingConnectEventHandlerPtr handler, pinggy::VoidPtr ptr = nullptr, tString tag = "") override;
 
     virtual tNetState
     GetState() override         { return netState; }
 
     virtual pinggy::VoidPtr
-    GetConnectEventPtr() final  { return connectEventPtr; }
-
-    template<typename T>
-    void
-    GetConnectEventPtr(std::shared_ptr<T> &ptr)
-                                { ptr = connectEventPtr->DynamicPointerCast<T>(); }
+    GetConnectEventPtr() final override
+                                { return connectEventPtr; }
 
     virtual tString
-    GetConnectEventTag() final  { return connectEventTag; }
+    GetConnectEventTag() final override
+                                { return connectEventTag; }
 
     static std::tuple<NetworkConnectionImplPtr, NetworkConnectionImplPtr>
     CreateConnectionPair();
@@ -619,6 +599,7 @@ private:
     tString                     connectEventTag;
     pinggy::VoidPtr             connectEventPtr;
     common::PollableTaskPtr     connectTimer;
+    tDuration                   connectionTimeout = 5000 * MILLISECOND;
     EventHandlerForPollableFdPtr
                                 pollEventObject;
 
@@ -628,10 +609,6 @@ private:
 DefineMakeSharedPtr(NetworkConnectionImpl);
 
 } /* namespace net */
-
-
-std::ostream&
-operator<<(std::ostream &os, net::tConnType &connType);
 
 
 #endif /* CPP_COMMON_NETWORKCONNECTION_HH_ */

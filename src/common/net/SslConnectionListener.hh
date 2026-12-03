@@ -48,8 +48,14 @@ public:
 
     SslConnectionListener(ConnectionListenerPtr connListener);
 
+    virtual void
+    __Init() override;
+
     virtual
     ~SslConnectionListener();
+
+    virtual void
+    SetAcceptSslAsyncTimeout(tDuration ms);
 
     virtual void
     InitiateSSL(tString keyPath, tString chainPath);
@@ -59,6 +65,12 @@ public:
 
     virtual void
     AddCertificate(tString keyPath, tString chainPath);
+
+    virtual bool
+    IsHttp2Allowed()            { return allowHttp2; }
+
+    virtual void
+    SetHttp2Allowed(bool val);
 
     virtual bool
     StartListening() override;
@@ -205,6 +217,9 @@ private:
     virtual sock_t
     GetFd() override;
 
+    void
+    acceptSslAsyncTimeoutHandler(tVoidPtr);
+
     SSL_CTX                    *defaultCtx;
     std::map<tString, SSL_CTX *>
                                 sslCtxs;
@@ -227,6 +242,8 @@ private:
 
     bool                        initiated;
     EVP_PKEY                   *selfSignedPkey;
+    tDuration                   acceptAsyncTimeout = 10*SECOND;
+    bool                        allowHttp2 = false;
 };
 
 DefineMakeSharedPtr(SslConnectionListener);

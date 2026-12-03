@@ -92,7 +92,8 @@ PollableFD::RegisterFDEvenHandler(FDEventHandlerPtr fdEventHandler, pinggy::Void
     return thisPtr;
 }
 
-PollableFDPtr PollableFD::RegisterFDEvenHandler(FDEventHandlerPtr fdEventHandler, std::string tag, bool edgeTrigger)
+PollableFDPtr
+PollableFD::RegisterFDEvenHandler(FDEventHandlerPtr fdEventHandler, std::string tag, bool edgeTrigger)
 {
     auto pollEventHandler = GetPollEventHandler();
     pollEventHandler->RegisterFDEvenHandler(thisPtr, fdEventHandler, tag, edgeTrigger);
@@ -100,8 +101,7 @@ PollableFDPtr PollableFD::RegisterFDEvenHandler(FDEventHandlerPtr fdEventHandler
 }
 
 PollableFDPtr
-PollableFD::RegisterFDEvenHandler(ReadCallback readCallback,
-    bool edgeTrigger)
+PollableFD::RegisterFDEvenHandler(ReadCallback readCallback, bool edgeTrigger)
 {
     auto fdEventHandler = NewFunctionCallbackFDEventHandlerPtr(readCallback);
     return RegisterFDEvenHandler(fdEventHandler, (pinggy::VoidPtr)nullptr, edgeTrigger);
@@ -157,6 +157,17 @@ PollableFD::RaiseDummyWritePoll()
     pollEventHandler->RaiseDummyWritePoll();
 }
 
+int
+PollableFD::__CloseNReport(tString location)
+{
+    if (onClose) {
+        onClose(onCloseData);
+        onCloseData = nullptr;
+        onClose = nullptr;
+    }
+    return CloseNClear(location);
+}
+
 void
 PollableFD::RegisterConnectHandler()
 {
@@ -169,6 +180,13 @@ PollableFD::DeregisterConnectHandler()
 {
     auto pollEventHandler = GetPollEventHandler();
     pollEventHandler->DeregisterConnectHandler();
+}
+
+void
+PollableFD::SetOnCloseCB(tOnCloseCb onClose, void *onCloseData)
+{
+    this->onClose = onClose;
+    this->onCloseData = onCloseData;
 }
 
 //===============

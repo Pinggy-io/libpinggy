@@ -1,6 +1,39 @@
 
 # Changed Log
 
+### FixingHang
+- New APIs
+  pinggy_void_t pinggy_config_set_connect_timeout_ms(pinggy_ref_t config, pinggy_uint32_t connect_timeout_ms);
+  pinggy_void_t pinggy_config_set_establish_timeout_ms(pinggy_ref_t config, pinggy_uint32_t establish_timeout_ms);
+  pinggy_uint32_t pinggy_config_get_connect_timeout_ms(pinggy_ref_t config);
+  pinggy_uint32_t pinggy_config_get_establish_timeout_ms(pinggy_ref_t config);
+- `SslNetworkConnection` is now a `DialableNetworkConnection` (the connect-capable
+  network-connection interface, implemented by `NetworkConnectionImpl` too):
+  `ConnectAsync` chains the underlying TCP connect (when the socket is not yet
+  connected) into the TLS handshake, bounded by a single connect timeout covering
+  both phases.
+- `SetConectTimeout` now takes a `tDuration` and is forwarded to the underlying
+  connection.
+- Removed `CancelConnect`; closing the connection (`CloseNClear`) now performs connect
+  cancellation (disarms the timer, deregisters the handshake poll handler, closes the
+  underlying connection, drops pending callback state).
+- Widened `NonBlockingConnectEventHandler` callbacks to `DialableNetworkConnectionPtr`.
+- The SDK's server connect is now non-blocking (async TCP + async TLS on the poll
+  loop) with the notification channel created first, so a stalled handshake times out
+  and reconnects instead of freezing the tunnel thread, and Stop works mid-connect.
+- Added connect tests: SSL handshake timeout (server silent), TCP connect timeout
+  (SYN black-holed), and an SDK-level reconnect-hang repro.
+- The server connect timeout is configurable: `SDKConfig::SetConnectTimeout(tDuration)`
+  (default 30s) and the C API `pinggy_config_set_connect_timeout_ms` /
+  `pinggy_config_get_connect_timeout_ms`. It bounds the TCP connect through the TLS
+  handshake.
+- Added a tunnel-establish timeout covering the phase after the connection is up
+  (TLS complete) through the primary forwarding — session init, auth and the first
+  forwarding — which previously had no timeout. Configurable via
+  `SDKConfig::SetEstablishTimeout(tDuration)` (default 30s) and the C API
+  `pinggy_config_set_establish_timeout_ms` / `pinggy_config_get_establish_timeout_ms`;
+  on expiry it fails the attempt and reconnects.
+
 ### Fix-InvalidReference
 * While removing lock for dereferencing pinggy_ref, 0 was included as valid reference. Fixing now.
 

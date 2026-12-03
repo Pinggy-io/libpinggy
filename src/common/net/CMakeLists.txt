@@ -3,6 +3,7 @@
 set(SOURCES
     AddressCache.cc
     ConnectionListener.cc
+    ConnectionProperties.cc
     DummyConnection.cc
     NetworkConnection.cc
     SslConnectionListener.cc
