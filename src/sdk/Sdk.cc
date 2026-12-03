@@ -1119,6 +1119,9 @@ Sdk::cleanupForReconnection()
     // For attempts that ended outside failServerConnect, e.g. server closed during auth.
     disarmConnectDeadline();
     closePendingServerConnections();
+    sdkForwardings.clear();
+    pendingRemoteForwardingRequestMap.clear();
+    pendingAdditionalRemoteForwardingMap.clear();
 
     if (_notificateMonitorConn)
         _notificateMonitorConn->SetPollController(nullptr);
