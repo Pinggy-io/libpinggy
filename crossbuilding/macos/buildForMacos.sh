@@ -3,7 +3,7 @@
 SCRIPTPATH="$( cd -- "$(dirname "$0")" >/dev/null 2>&1 ; pwd -P )"
 BUILD_PATH_ALL="$SCRIPTPATH/../../build/cross"
 BUILD_PATH="$SCRIPTPATH/../../build/cross/macos"
-OPENSSL_VERSION=3.3.1
+OPENSSL_VERSION=3.5.5
 
 set -x
 

@@ -107,6 +107,9 @@ endfunction()
 function(SetupSSL)
     find_package(OpenSSL 3.0.3)
     if (OPENSSL_FOUND)
+        if(OPENSSL_VERSION VERSION_LESS "3.5.5")
+            message(FATAL_ERROR "OpenSSL 3.5.5 or later is required to compile libpinggy (found ${OPENSSL_VERSION})")
+        endif()
         # On CMake < 3.16, OPENSSL_CRYPTO_LIBRARIES is usually a synonym for OPENSSL_CRYPTO_LIBRARY, but is not defined
         # when building on Windows outside of Cygwin. We provide the synonym here, if FindOpenSSL didn't define it already.
         if (NOT DEFINED OPENSSL_CRYPTO_LIBRARIES)
