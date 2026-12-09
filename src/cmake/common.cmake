@@ -53,6 +53,7 @@ set(gcc_like_cxx "$<COMPILE_LANG_AND_ID:CXX,ARMClang,AppleClang,Clang,GNU,LCC>")
 set(msvc_cxx "$<COMPILE_LANG_AND_ID:CXX,MSVC>")
 
 target_compile_options(compiler_flags INTERFACE -DLOG_LEVEL=${LOG_LEVEL})
+target_compile_definitions(compiler_flags INTERFACE __LIBPINGGY__)
 
 # set(CMAKE_C_FLAGS_RELEASE "${CMAKE_C_FLAGS_RELEASE} -DLOG_LEVEL=${LOG_LEVEL}")
 # set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -DLOG_LEVEL=${LOG_LEVEL}")
