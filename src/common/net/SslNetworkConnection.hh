@@ -229,6 +229,9 @@ CustomeException(Certificate);
     static SSL_CTX *
     CreateSslContext(int minVersion = 0, int maxVersion = 0, tString pem = "");
 
+    static bool
+    EnablePostQuantumGroups(SSL_CTX *ctx);
+
     //PollableFD
     virtual EventHandlerForPollableFdPtr
     GetPollEventHandler() override

@@ -23,7 +23,9 @@
 #include <string.h>
 #include <utils/Json.hh>
 #include <platform/platform.h>
+#ifdef __PINGGY_ALLOW_NETWORK_ADDRESS_CACHING__
 #include "AddressCache.hh"
+#endif
 
 
 namespace net {
@@ -75,8 +77,6 @@ NetworkConnectionImpl::NetworkConnectionImpl(tString host, tString port, bool bl
         blocking(false),
         tryAgain(false),
         connecting(false),
-        cachedAddressTried(false),
-        fetchAddressFromSystem(false),
         hostToConnect(host),
         portToConnect(port)
 {
@@ -104,9 +104,7 @@ NetworkConnectionImpl::NetworkConnectionImpl(tString path) :
         lastReturn(0),
         blocking(false),
         tryAgain(false),
-        connecting(false),
-        cachedAddressTried(false),
-        fetchAddressFromSystem(false)
+        connecting(false)
 {
     bzero(&currentAddress, sizeof(currentAddress));
     auto sock = app_uds_client_connect(path.c_str());
@@ -131,9 +129,7 @@ NetworkConnectionImpl::NetworkConnectionImpl(sock_t fd) :
         lastReturn(0),
         blocking(false),
         tryAgain(false),
-        connecting(false),
-        cachedAddressTried(false),
-        fetchAddressFromSystem(false)
+        connecting(false)
 {
     bzero(&currentAddress, sizeof(currentAddress));
     soType = get_socket_type(fd);
@@ -153,9 +149,7 @@ NetworkConnectionImpl::NetworkConnectionImpl(sock_t fd, SocketAddressPtr peerAdd
         lastReturn(0),
         blocking(false),
         tryAgain(false),
-        connecting(false),
-        cachedAddressTried(false),
-        fetchAddressFromSystem(false)
+        connecting(false)
 {
     bzero(&currentAddress, sizeof(currentAddress));
     soType = get_socket_type(fd);
@@ -275,10 +269,11 @@ NetworkConnectionImpl::HandleConnect()
         connectEventHandler = nullptr;
         connectEventPtr     = nullptr;
         connectEventTag     = "";
-
+#ifdef __PINGGY_ALLOW_NETWORK_ADDRESS_CACHING__
         if (!currentAddress.cached) {
             AddressCache::GetInstance()->SetAddrInfo(hostToConnect, portToConnect, true, currentAddress);
         }
+#endif
     } else {
         LOGT("Failed to connect");
         CloseNCleanSocket(fd);
@@ -314,9 +309,11 @@ NetworkConnectionImpl::tryNonBlockingConnect()
                 connectEventHandler = nullptr;
                 connectEventPtr     = nullptr;
                 connectEventTag     = "";
+#ifdef __PINGGY_ALLOW_NETWORK_ADDRESS_CACHING__
                 if (!currentAddress.cached) {
                     AddressCache::GetInstance()->SetAddrInfo(hostToConnect, portToConnect, true, currentAddress);
                 }
+#endif
             } else {
                 RegisterConnectHandler();
                 connectTimer = GetPollController()->SetTimeout(connectionTimeout, thisPtr, &NetworkConnectionImpl::connectTimeoutOccured);
@@ -352,6 +349,7 @@ bool
 NetworkConnectionImpl::getNextAddressToConnect()
 {
     currentAddress = sock_addrinfo{};
+#ifdef __PINGGY_ALLOW_NETWORK_ADDRESS_CACHING__
     if (!cachedAddressTried) {
         cachedAddressTried = true;
         fetchAddressFromSystem = true;
@@ -362,6 +360,9 @@ NetworkConnectionImpl::getNextAddressToConnect()
             return true;
         }
     }
+#else
+    bool fetchAddressFromSystem = true;
+#endif
 
     if (fetchAddressFromSystem) {
         fetchAddressFromSystem = false;

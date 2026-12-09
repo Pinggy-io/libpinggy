@@ -33,6 +33,10 @@
 #include <tuple>
 #include <net/ConnectionProperties.hh>
 
+#ifndef __LIBPINGGY__
+#define __PINGGY_ALLOW_NETWORK_ADDRESS_CACHING__
+#endif
+
 namespace net {
 
 typedef sockaddr_ip tSockAddr;
@@ -588,8 +592,10 @@ private:
     bool                        tryAgain;
     // async connect
     bool                        connecting;
-    bool                        cachedAddressTried;
-    bool                        fetchAddressFromSystem;
+#ifdef __PINGGY_ALLOW_NETWORK_ADDRESS_CACHING__
+    bool                        cachedAddressTried = false;
+    bool                        fetchAddressFromSystem = false;
+#endif
     tString                     hostToConnect;
     tString                     portToConnect;
     sock_addrinfo               currentAddress;

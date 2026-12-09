@@ -25,6 +25,7 @@
 #include <chrono>
 #include <iostream>
 #include <sstream>
+#include <stdexcept>
 #endif //__cplusplus
 
 #include <stdlib.h>
@@ -188,6 +189,21 @@ extern bool                     __PINGGY_GLOBAL_ENABLED__;
 #define LOGFF(fd, ...) LOGF("fd:", fd, app_get_errno(), app_get_strerror(app_get_errno()) << ":", ##__VA_ARGS__)
 //====
 
+
+#ifdef __LIBPINGGY__
+
+#define ABORT_WITH_MSG(...) \
+{ \
+    LOGF(__VA_ARGS__); \
+    std::ostringstream __pinggy_abort_oss__; \
+    __pinggy_abort_oss__ << __FILE__ ":" APP_CONVERT_TO_STRING(__LINE__) __EXPAND_LOGS__(__VA_ARGS__) ""; \
+    throw std::runtime_error(__pinggy_abort_oss__.str()); \
+}
+
+#define ABORT() ABORT_WITH_MSG("ABORT")
+
+#else // !__LIBPINGGY__ : server build fails fast
+
 #ifdef NDEBUG
 #define ABORT() exit(1)
 #else
@@ -199,6 +215,8 @@ extern bool                     __PINGGY_GLOBAL_ENABLED__;
     LOGF(__VA_ARGS__); \
     ABORT(); \
 }
+
+#endif // __LIBPINGGY__
 
 #define __LOGSSL(typ, ...) do{\
     std::stringstream ss; \

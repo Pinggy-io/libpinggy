@@ -105,8 +105,7 @@ PollControllerGeneric::PollControllerGeneric():
     sock_t fds[2];
     int ret = app_socketpair(AF_UNIX, SOCK_STREAM, 0, fds);
     if (ret < 0) {
-        LOGEE("Error with socket pair");
-        exit(EXIT_FAILURE);
+        ABORT_WITH_MSG(app_get_errno(), app_get_strerror(app_get_errno()) << ":", "Error with socket pair");
     }
     LOGT("socket pair: ", fds[0], fds[1]);
     set_close_on_exec(fds[0]);

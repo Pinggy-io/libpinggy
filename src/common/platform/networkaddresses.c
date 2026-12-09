@@ -126,7 +126,7 @@ int32_t get_macaddress_based_on_ip_address(sockaddr_ip *addr,  char *macaddr, le
 
     if (getifaddrs(&ifaddr) == -1) {
         LOGEE("getifaddrs");
-        exit(EXIT_FAILURE);
+        return -1; //this is not requried
     }
 
     /* Walk through linked list, maintaining head pointer so we
@@ -212,7 +212,7 @@ int32_t get_macaddress_based_on_ip_address(sockaddr_ip *addr,  char *macaddr, le
     } while(pAdapterAddress);
   }
   free(AdapterAddress);
-  exit(1);
+  return -1;
 #else
   (void)addr;
 //  assert(FALSE && "Not implemented. Contact developer");

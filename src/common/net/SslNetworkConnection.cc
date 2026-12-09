@@ -848,10 +848,32 @@ SslNetworkConnection::CreateSslContext(int minVersion, int maxVersion, tString c
     }
     SSL_CTX_set_min_proto_version(ctx, minVersion);
     SSL_CTX_set_max_proto_version(ctx, maxVersion);
+    EnablePostQuantumGroups(ctx);
 
     loadBaseCertificate(ctx, certificate);
     return ctx;
 }
+
+// OpenSSL 3.5+ group-tuple syntax: OpenSSL's default list with every
+// ML-KEM group added to the first tuple. Older OpenSSL rejects it and
+// keeps its own defaults.
+#define PINGGY_TLS_GROUPS \
+    "?*X25519MLKEM768:?SecP384r1MLKEM1024:?SecP256r1MLKEM768:?MLKEM1024:?MLKEM768" \
+    " / ?*X25519:?secp256r1" \
+    " / ?X448:?secp384r1:?secp521r1" \
+    " / ?ffdhe2048:?ffdhe3072"
+
+bool
+SslNetworkConnection::EnablePostQuantumGroups(SSL_CTX *ctx)
+{
+    if (SSL_CTX_set1_groups_list(ctx, PINGGY_TLS_GROUPS) == 1)
+        return true;
+    ERR_clear_error();
+    LOGI("Post-quantum TLS groups unavailable in", OpenSSL_version(OPENSSL_VERSION), "; using library defaults");
+    return false;
+}
+
+#undef PINGGY_TLS_GROUPS
 
 } /* namespace net */
 

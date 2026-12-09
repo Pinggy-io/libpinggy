@@ -101,14 +101,7 @@ serverNameCallback(SSL *ssl, int *al, void *arg) noexcept
     SslConnectionListener *sslCon = (SslConnectionListener *)arg;
     if (!sslCon)
         return SSL_TLSEXT_ERR_OK;
-    try {
-        return sslCon->ServerNameCallback(ssl, al);
-    } catch (const std::exception &e) {
-        LOGE("Exception in SNI servername callback, using default certificate: ", e.what());
-    } catch (...) {
-        LOGE("Unknown exception in SNI servername callback, using default certificate");
-    }
-    return SSL_TLSEXT_ERR_OK;
+    return sslCon->ServerNameCallback(ssl, al);
 }
 
 static int
@@ -333,55 +326,6 @@ SslConnectionListener::AcceptSsl(
     return nullptr;
 }
 
-void
-SslConnectionListener::acceptSslInsideThread(
-    sock_t sock, SSL *ssl, pinggy::VoidPtr ptr)
-{
-    if ( SSL_accept(ssl) < 0) {    /* do SSL-protocol accept */
-        LOGSSLE("Error at SSL_accept: ");
-        SSL_free(ssl);
-        acceptedNetworkConnections.push({sock, NULL, false, ptr});
-        return;
-    }
-
-    mutex.lock();
-    acceptedNetworkConnections.push({sock, ssl, true, ptr});
-    mutex.unlock();
-}
-
-void
-SslConnectionListener::AcceptSslWithThread(NetworkConnectionPtr netConn, pinggy::VoidPtr ptr)
-{
-    if(threadPoolPtr == nullptr) {
-        LOGF("You need to register thread handler before you have.");
-        abort();
-    }
-    if (!defaultCtx) {
-        LOGF("SSL context it required");
-        abort();
-    }
-
-    netConn->SetRecvTimeoutms(10000);
-
-    SSL *ssl;
-    ssl = SSL_new(defaultCtx);              /* get new SSL state with context */
-    if (netConn->IsRelayed()) {
-        auto bio = netConnBioNewBio(netConn);
-        if (!bio) {
-            LOGSSLE("Error while creating bio");
-            SSL_free(ssl);
-            netConn->CloseConn();
-            return;
-        }
-        SSL_set_bio(ssl, bio, bio);
-    } else {
-        SSL_set_fd(ssl, netConn->GetFd());
-    }
-    std::function<void ()> f = [=] { acceptSslInsideThread(netConn->GetFd(), ssl, ptr); };
-    threadPoolPtr->QueueJob(f);
-    acceptedNetConnInsideThread[netConn->GetFd()] = netConn;
-}
-
 len_t
 SslConnectionListener::handleFDWPtr(PollableFDPtr pollableFD, pinggy::VoidPtr ptr)
 {
@@ -524,6 +468,7 @@ SSL_CTX *SslConnectionListener::initServerCTX()
     }
     SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION);
     SSL_CTX_set_max_proto_version(ctx, TLS1_3_VERSION);
+    SslNetworkConnection::EnablePostQuantumGroups(ctx);
 
     SSL_CTX_set_alpn_select_cb(ctx, alpnSelectCb, this); //this is risky. But have to work with it.
 
@@ -707,7 +652,6 @@ SslConnectionListener::registerContext(SSL_CTX *ctx)
 bool
 SslConnectionListener::ReloadCertificates()
 {
-    reloadMutex.lock();
     for(auto detail :  certificatePaths) {
         auto ctx = detail.first;
         auto certDet = detail.second;
@@ -718,7 +662,6 @@ SslConnectionListener::ReloadCertificates()
             LOGT("Not reloaded", certDet->GetCertPath());
         }
     }
-    reloadMutex.unlock();
     return true;
 }
 
@@ -736,7 +679,6 @@ SslConnectionListener::ServerNameCallback(SSL *ssl, int *)
     }
     auto serverName = NormalizeDomainName(tString(sn));
     bool found = false;
-    std::lock_guard<std::mutex> reloadLock(reloadMutex);
     if (sslCtxs.find(serverName) != sslCtxs.end()) {
         auto ctx = sslCtxs[serverName];
         if (ctx) {
@@ -783,9 +725,6 @@ SslConnectionListener::CloseNClear(tString location)
         connectionListener = nullptr;
     }
     freeSslContexts(defaultCtx, certificatePaths, sslCtxs, wildCardSslCtxs);
-    if(threadPoolPtr) {
-        threadPoolPtr->Stop();
-    }
     return 0;
 }
 
@@ -842,87 +781,18 @@ SocketAddressPtr SslConnectionListener::GetListeningAddress()
 
 void
 SslConnectionListener::RegisterAcceptSslHandler(
-        common::PollControllerPtr pollController, SslAcceptEventHandlerPtr handler,
-        bool thread)
+        common::PollControllerPtr, SslAcceptEventHandlerPtr handler)
 {
     if(this->handler != nullptr) {
-        LOGF("You can not register for 2nd time");
-        abort();
-    }
-    if (thread) {
-        if (threadPoolPtr == nullptr) {
-            threadPoolPtr = common::NewThreadPoolPtr();
-            threadPoolPtr->RegisterEventHandler(thisPtr);
-            threadPoolPtr->Start();
-        }
-        pollController->RegisterHandler(threadPoolPtr);
+        ABORT_WITH_MSG("You can not register for 2nd time");
     }
     this->handler = handler;
 }
 
 void
 SslConnectionListener::DeregisterAcceptSslHandler(
-        common::PollControllerPtr pollController)
+        common::PollControllerPtr)
 {
-    if (threadPoolPtr) {
-        threadPoolPtr->DeregisterEventHandler();
-        this->handler = nullptr;
-    }
-}
-
-void
-SslConnectionListener::EventOccured()
-{
-    NetworkConnectionPtr conn = nullptr;
-    sock_t sock = InValidSocket;
-    SSL *ssl = NULL;
-    bool ok = false;
-    pinggy::VoidPtr ptr = nullptr;
-    mutex.lock();
-    if(!acceptedNetworkConnections.empty()) {
-        auto [sock_, ssl_, ok_, ptr_] = acceptedNetworkConnections.front();
-        acceptedNetworkConnections.pop();
-        sock = sock_;
-        ssl = ssl_;
-        ok = ok_;
-        ptr = ptr_;
-    }
-    mutex.unlock();
-
-    if (!IsValidSocket(sock)) {
-        Assert(false && "Invalid socket");
-        return;
-    }
-
-    if (acceptedNetConnInsideThread.find(sock) == acceptedNetConnInsideThread.end()) {
-        Assert(false && "Conn not found for the socket");
-        SysSocketClose(sock);
-        return;
-    }
-
-    conn = acceptedNetConnInsideThread[sock];
-    acceptedNetConnInsideThread.erase(sock);
-
-    if (!conn) {
-        Assert(false && "Conn is not there");
-        return;
-    }
-
-    if (!ok) {
-        conn->CloseConn();
-        return;
-    }
-
-
-    conn->SetBlocking(false);
-
-    auto newNetConn = NEW_SSL_NETWORKCONNECTION_PTR(ssl, conn);
-    auto connType = conn->ConnType();
-    connType.ContentType = ConnType_Cnt_Unknown;
-    newNetConn->SetConnType(connType);
-    // newNetConn->SetPollController(netConn->GetPController());
-    LOGT("Accepted as ssl: fd:", newNetConn->GetFd());
-    handler->HandleAcceptedSslConnection(newNetConn, ptr);
 }
 
 } /* namespace net */

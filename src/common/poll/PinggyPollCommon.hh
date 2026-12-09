@@ -127,8 +127,7 @@ void PollControllerLinux::StartPolling()
             if (app_get_errno() == EINTR) {
                 continue;
             }
-            LOGE("kevent|epoll_wait: " << app_get_strerror(app_get_errno()));
-            exit(EXIT_FAILURE);
+            ABORT_WITH_MSG("kevent|epoll_wait: " << app_get_strerror(app_get_errno()));
         }
         if (stopPolling)
             break;

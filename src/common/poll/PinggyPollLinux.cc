@@ -47,16 +47,14 @@ PollControllerLinux::PollControllerLinux():
     pollfd = epoll_create1(EPOLL_CLOEXEC);
     func = "epoll_create1 ";
     if (pollfd == -1) {
-        LOGE(func << app_get_errno() << " " << app_get_strerror(app_get_errno()));
-        exit(EXIT_FAILURE);
+        ABORT_WITH_MSG(func << app_get_errno() << " " << app_get_strerror(app_get_errno()));
     }
     set_close_on_exec(pollfd);
 
     sock_t fds[2];
     int ret = app_socketpair(AF_UNIX, SOCK_STREAM, 0, fds);
     if (ret < 0) {
-        LOGEE("Error with socket pair");
-        exit(EXIT_FAILURE);
+        ABORT_WITH_MSG(app_get_errno(), app_get_strerror(app_get_errno()) << ":", "Error with socket pair");
     }
     LOGT("socket pair: ", fds[0], fds[1]);
     set_close_on_exec(fds[0]);
@@ -238,8 +236,7 @@ void PollControllerLinux::enableDisableHandler(sock_t fd, uint mode, bool enable
         evPtr = NULL;
 
     if (epoll_ctl(pollfd, operation, fd, evPtr) == -1) {
-        LOGE("epoll_ctl: " << app_get_strerror(app_get_errno()) << " Exiting");
-        exit(1);
+        ABORT_WITH_MSG("epoll_ctl: " << app_get_strerror(app_get_errno()) << " Exiting");
     }
 }
 
@@ -250,8 +247,7 @@ void PollControllerLinux::registerNotificationFd()
     ev.data.fd = fd;
     ev.events = EPOLLIN;
     if (epoll_ctl(pollfd, EPOLL_CTL_ADD, fd, &ev) != 0) {
-        LOGE("epoll_ctl: " << app_get_strerror(app_get_errno()) << " Exiting");
-        exit(1);
+        ABORT_WITH_MSG("epoll_ctl: " << app_get_strerror(app_get_errno()) << " Exiting");
     }
 }
 

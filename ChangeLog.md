@@ -1,6 +1,11 @@
 
 # Changed Log
 
+### Abort and Post-Quantum
+- Removed abort throughout the libpinggy code.
+- Removed threading option from sslListener
+- Adopted to postquantum encryption
+
 ### FixingHang
 - New APIs
   pinggy_void_t pinggy_config_set_connect_timeout_ms(pinggy_ref_t config, pinggy_uint32_t connect_timeout_ms);
