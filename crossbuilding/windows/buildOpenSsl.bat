@@ -88,6 +88,8 @@ for %%i in (%NATIVE_ARCHES%) do (
     echo Created !ZIPFILE!
 )
 
+powershell -NoProfile -Command "& { Set-Location '%HOMEDRIVE%\'; Compress-Archive -Path 'OpenSSL' -DestinationPath 'openssl_windows_all_arch.zip' }"
+
 :end
 
 cd "%CURDIR%"
