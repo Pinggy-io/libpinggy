@@ -5,7 +5,7 @@ set PROJECT_ROOT=%USERPROFILE%\pinggy
 cd "%PROJECT_ROOT%"
 
 REM Set the OpenSSL version and download URL
-set OPENSSL_VERSION=3.3.1
+set OPENSSL_VERSION=3.5.5
 set OPENSSL_URL=https://www.openssl.org/source/openssl-%OPENSSL_VERSION%.tar.gz
 
 REM Set download and extraction paths

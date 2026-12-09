@@ -4,6 +4,9 @@ on:
   release:
     types: [created]
 
+env:
+  OPENSSL_VERSION: 3.5.5
+
 jobs:
   build-windows:
     runs-on: windows-2022
@@ -22,8 +25,8 @@ jobs:
 
     - name: Download and extract .zip file
       run: |
-        $url = "https://public-pre-built-libraries.s3.us-east-2.amazonaws.com/openssl/3.3.1/OpenSSL-3.3.1-windows-${{ matrix.architecture }}.zip"
-        $zipPath = "$env:GITHUB_WORKSPACE\OpenSSL-3.3.1-windows.zip"
+        $url = "https://public-pre-built-libraries.s3.us-east-2.amazonaws.com/openssl/${{ env.OPENSSL_VERSION }}/OpenSSL-${{ env.OPENSSL_VERSION }}-windows-${{ matrix.architecture }}.zip"
+        $zipPath = "$env:GITHUB_WORKSPACE\OpenSSL-${{ env.OPENSSL_VERSION }}-windows.zip"
         $extractPath = "$env:GITHUB_WORKSPACE"
         Invoke-WebRequest -Uri $url -OutFile $zipPath
         Expand-Archive -Path $zipPath -DestinationPath $extractPath
@@ -106,16 +109,16 @@ jobs:
 
     - name: Download OpenSSL
       run: |
-        curl -o OpenSSL-3.3.1-macos.tgz https://public-pre-built-libraries.s3.us-east-2.amazonaws.com/openssl/3.3.1/OpenSSL-3.3.1-macos.tgz
-        tar -xzf OpenSSL-3.3.1-macos.tgz
+        curl -o OpenSSL-${{ env.OPENSSL_VERSION }}-macos.tgz https://public-pre-built-libraries.s3.us-east-2.amazonaws.com/openssl/${{ env.OPENSSL_VERSION }}/OpenSSL-${{ env.OPENSSL_VERSION }}-macos.tgz
+        tar -xzf OpenSSL-${{ env.OPENSSL_VERSION }}-macos.tgz
 
     - name: LS
       run: ls -lrt .
 
     - name: Run build script
       run: |
-        OPENSSL_ROOT_PATH="${{ github.workspace }}/OpenSSL/3.3.1/universal" \
-        OPENSSL_INCLUDE_PATH="${{ github.workspace }}/OpenSSL/3.3.1/arm64/include" \
+        OPENSSL_ROOT_PATH="${{ github.workspace }}/OpenSSL/${{ env.OPENSSL_VERSION }}/universal" \
+        OPENSSL_INCLUDE_PATH="${{ github.workspace }}/OpenSSL/${{ env.OPENSSL_VERSION }}/arm64/include" \
         bash -x crossbuilding/macos/buildForMacos.sh
 
     - name: LS
