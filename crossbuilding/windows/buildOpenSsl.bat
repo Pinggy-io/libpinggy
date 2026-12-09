@@ -74,6 +74,20 @@ for %%i in (%NATIVE_ARCHES%) do (
     )
 )
 
+:package
+
+for %%i in (%NATIVE_ARCHES%) do (
+    set ZIPFILE=%CURDIR%\OpenSSL-%OPENSSL_VERSION%-windows-%%i.zip
+    if exist "!ZIPFILE!" del /f "!ZIPFILE!"
+    echo Packaging OpenSSL for %%i ...
+    powershell -NoProfile -Command "& { Set-Location '%HOMEDRIVE%\'; Compress-Archive -Path 'OpenSSL\%%i' -DestinationPath '!ZIPFILE!' }"
+    if errorlevel 1 (
+        echo Failed to package OpenSSL for %%i
+        exit /b 1
+    )
+    echo Created !ZIPFILE!
+)
+
 :end
 
 cd "%CURDIR%"
