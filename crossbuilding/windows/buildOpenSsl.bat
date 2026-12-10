@@ -79,7 +79,7 @@ for %%i in (%NATIVE_ARCHES%) do (
 for %%i in (%NATIVE_ARCHES%) do (
     if exist "%CURDIR%\OpenSSL-%OPENSSL_VERSION%-windows-%%i.zip" del /f "%CURDIR%\OpenSSL-%OPENSSL_VERSION%-windows-%%i.zip"
     echo Packaging OpenSSL for %%i ...
-    powershell -NoProfile -Command "& { Set-Location '%HOMEDRIVE%\'; Compress-Archive -Path 'OpenSSL\%%i' -DestinationPath '%CURDIR%\OpenSSL-%OPENSSL_VERSION%-windows-%%i.zip' }"
+    powershell -NoProfile -Command "& { New-Item -ItemType Directory -Force -Path '$env:TEMP\OpenSSL\%%i' | Out-Null; Copy-Item '%HOMEDRIVE%\OpenSSL\%%i\*' '$env:TEMP\OpenSSL\%%i\' -Recurse -Force; Compress-Archive -Path '$env:TEMP\OpenSSL' -DestinationPath '%CURDIR%\OpenSSL-%OPENSSL_VERSION%-windows-%%i.zip' -Force; Remove-Item '$env:TEMP\OpenSSL' -Recurse -Force }"
     if errorlevel 1 (
         echo Failed to package OpenSSL for %%i
         exit /b 1
@@ -87,7 +87,7 @@ for %%i in (%NATIVE_ARCHES%) do (
     echo Created %CURDIR%\OpenSSL-%OPENSSL_VERSION%-windows-%%i.zip
 )
 
-powershell -NoProfile -Command "& { Set-Location '%HOMEDRIVE%\'; Compress-Archive -Path 'OpenSSL' -DestinationPath '%CURDIR%\OpenSSL-%OPENSSL_VERSION%-windows-all_arch.zip' }"
+powershell -NoProfile -Command "& { Set-Location '%HOMEDRIVE%\'; Compress-Archive -Path 'OpenSSL' -DestinationPath '%CURDIR%\OpenSSL-%OPENSSL_VERSION%-windows-all_arch.zip' -Force }"
 
 :end
 
