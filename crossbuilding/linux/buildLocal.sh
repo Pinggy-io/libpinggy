@@ -81,6 +81,7 @@ try cmake -S . -B $BUILD_PATH/$ARCH/pinggy \
     -DPINGGY_HEADER_RELEASE_DIR="$RELEASE_HEADER_PATH" \
     -DPINGGY_ARCHIVE_RELEASE_DIR="$RELEASE_ARCHIVE_PATH" \
     -DCMAKE_INSTALL_PREFIX="$RELEASE_PATH" \
+    -DLOG_LEVEL=$LOG_LEVEL \
     -DCMAKE_BUILD_TYPE=$buildType
 try cmake --build $BUILD_PATH/$ARCH/pinggy -j --config $buildType
 try cmake --build $BUILD_PATH/$ARCH/pinggy --target distribute

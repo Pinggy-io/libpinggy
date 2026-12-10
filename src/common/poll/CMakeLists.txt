@@ -12,12 +12,10 @@ set(SOURCES
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     list(APPEND SOURCES
         PinggyPollMac.cc
-        ThreadPool.cc
     )
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     list(APPEND SOURCES
         PinggyPollLinux.cc
-        ThreadPool.cc
     )
 # elseif(CMAKE_SYSTEM_NAME STREQUAL "SunOS")
 # elseif(CMAKE_SYSTEM_NAME STREQUAL "Windows")

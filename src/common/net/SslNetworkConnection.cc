@@ -274,20 +274,78 @@ void
 SslNetworkConnection::ConnectAsync(common::TaskPtr onSuccess, common::TaskPtr onFailed, SSL_CTX *ctx, pinggy::VoidPtr data)
 {
     auto handler = NewSslConnectFutureTaskHandlerPtr(onSuccess, onFailed);
-    ConnectAsync(handler, data, ctx);
+    SetContext(ctx);
+    ConnectAsync(handler, data);
 }
 
 void
-SslNetworkConnection::ConnectAsync(SslConnectHandlerPtr handler, pinggy::VoidPtr asyncConnectPtr, SSL_CTX *ctx)
+SslNetworkConnection::ConnectAsync(SslConnectHandlerPtr connectHandler, pinggy::VoidPtr ptr, tString tag)
 {
     if (serverSide)
         throw ServerSideConnectionException("Attempting connect call from server side connection");
     if (connected)
         throw CannotConnectException("Attempting connect call from already established connection");
+    if (asyncConnectHandler || nonBlockingConnectHandler)
+        throw CannotConnectException("Connect already in progress");
 
+    asyncConnectHandler = connectHandler;
+    this->asyncConnectPtr = ptr;
+    connectEventTag = tag;
     asyncConnectCompleted = false;
 
-    ctx = createCtxIfNotPresent(ctx);
+    beginConnect();
+}
+
+void
+SslNetworkConnection::ConnectAsync(NonBlockingConnectEventHandlerPtr handler, pinggy::VoidPtr ptr, tString tag)
+{
+    if (serverSide)
+        throw ServerSideConnectionException("Attempting connect call from server side connection");
+    if (connected)
+        throw CannotConnectException("Attempting connect call from already established connection");
+    if (asyncConnectHandler || nonBlockingConnectHandler)
+        throw CannotConnectException("Connect already in progress");
+
+    nonBlockingConnectHandler = handler;
+    asyncConnectPtr = ptr;
+    connectEventTag = tag;
+    asyncConnectCompleted = false;
+
+    beginConnect();
+}
+
+void
+SslNetworkConnection::beginConnect()
+{
+    // One budget for the whole connect: underlying TCP connect + TLS handshake.
+    auto pollController = GetPollController();
+    if (!pollController)
+        throw CannotConnectException("Poll controller not set for async connect");
+    connectTimer = pollController->SetTimeout(connectionTimeout, thisPtr, &SslNetworkConnection::connectTimeoutOccured);
+
+    try {
+        if (netConn && netConn->IsConnected()) {
+            startSslHandshake();
+            return;
+        }
+
+        auto asyncConn = netConn ? netConn->DynamicPointerCast<DialableNetworkConnection>() : nullptr;
+        if (!asyncConn)
+            throw CannotConnectException("Underlying connection is not connected and cannot connect asynchronously");
+
+        LOGT("Starting underlying TCP connect before TLS for: ", netConn);
+        asyncConn->ConnectAsync(thisPtr);
+    } catch (...) {
+        disarmConnectTimer();
+        throw;
+    }
+}
+
+void
+SslNetworkConnection::startSslHandshake()
+{
+    auto ctx = createCtxIfNotPresent(pendingConnectCtx);
+    pendingConnectCtx = NULL;
 
     ssl = SSL_new(ctx);
     if (ssl == NULL) {
@@ -297,33 +355,106 @@ SslNetworkConnection::ConnectAsync(SslConnectHandlerPtr handler, pinggy::VoidPtr
 
     netConn->SetBlocking(false);
 
-    if (netConn->IsRelayed() || netConn->IsDummy() || 1) {
-        auto bio = netConnBioNewBio(netConn);
-        if (!bio) {
-            LOGSSLE("Error while creating bio");
-            CloseAndFreeFailedConnect(ssl, ctx, netConn);
-            throw CannotConnectException("Cannot create bio");
-        }
-        SSL_set_bio(ssl, bio, bio);
-    } else {
-        SSL_set_fd(ssl, netConn->GetFd());
+    auto bio = netConnBioNewBio(netConn);
+    if (!bio) {
+        LOGSSLE("Error while creating bio");
+        CloseAndFreeFailedConnect(ssl, ctx, netConn);
+        throw CannotConnectException("Cannot create bio");
     }
+    SSL_set_bio(ssl, bio, bio);
 
     if (!SSL_set_tlsext_host_name(ssl, sniServerName.c_str())) {
         LOGSSLE("Cannot set sni");
         CloseAndFreeFailedConnect(ssl, ctx, netConn);
         throw CannotSetSNIException("Cannot set sni");
     }
-    this->asyncConnectPtr = asyncConnectPtr;
-    asyncConnectHandler = handler;
-    // handleFD();
+
     this->RegisterFDEvenHandler(thisPtr);
     DisableReadPoll();
     EnableWritePoll();
-    LOGT("Async connection started for fd: ", netConn);
+    LOGT("Async TLS handshake started for fd: ", netConn);
 }
 
 #undef CloseAndFreeFailedConnect
+
+len_t
+SslNetworkConnection::HandleConnected(DialableNetworkConnectionPtr)
+{
+    LOGT("Underlying TCP connected, starting TLS handshake: ", netConn);
+    try {
+        startSslHandshake();
+    } catch (const std::exception &e) {
+        LOGE("Cannot start TLS after TCP connect: ", e.what(), netConn);
+        CloseConn();
+        fireConnectionFailed();
+    }
+    return 0;
+}
+
+len_t
+SslNetworkConnection::HandleConnectionFailed(DialableNetworkConnectionPtr)
+{
+    LOGD("Underlying TCP connect failed before TLS: ", netConn);
+    fireConnectionFailed();
+    return 0;
+}
+
+void
+SslNetworkConnection::fireConnected()
+{
+    disarmConnectTimer();
+    auto sslHandler = asyncConnectHandler;
+    auto nbHandler  = nonBlockingConnectHandler;
+    asyncConnectHandler       = nullptr;
+    nonBlockingConnectHandler = nullptr;
+    if (sslHandler)
+        sslHandler->SslConnected(thisPtr, asyncConnectPtr);
+    else if (nbHandler)
+        nbHandler->HandleConnected(thisPtr);
+}
+
+void
+SslNetworkConnection::fireConnectionFailed()
+{
+    disarmConnectTimer();
+    auto sslHandler = asyncConnectHandler;
+    auto nbHandler  = nonBlockingConnectHandler;
+    asyncConnectHandler       = nullptr;
+    nonBlockingConnectHandler = nullptr;
+    if (sslHandler)
+        sslHandler->SslConnectionFailed(thisPtr, asyncConnectPtr);
+    else if (nbHandler)
+        nbHandler->HandleConnectionFailed(thisPtr);
+}
+
+void
+SslNetworkConnection::SetConectTimeout(tDuration timeout)
+{
+    connectionTimeout = timeout;
+    auto asyncConn = netConn ? netConn->DynamicPointerCast<DialableNetworkConnection>() : nullptr;
+    if (asyncConn)
+        asyncConn->SetConectTimeout(timeout);
+}
+
+void
+SslNetworkConnection::connectTimeoutOccured()
+{
+    connectTimer = nullptr;
+    if (connected || asyncConnectCompleted)
+        return;
+    LOGD("Connect (TCP+TLS) timed out for: ", netConn);
+    fireConnectionFailed();
+    CloseConn();
+}
+
+void
+SslNetworkConnection::disarmConnectTimer()
+{
+    if (connectTimer) {
+        connectTimer->DisArm();
+        connectTimer = nullptr;
+    }
+}
 
 ssize_t
 SslNetworkConnection::Read(void *data, size_t len, int flags)
@@ -488,7 +619,12 @@ SslNetworkConnection::SslError(int len)
 int
 SslNetworkConnection::CloseNClear(tString location)
 {
+    // Closing cancels an in-progress connect: drop the timer, the TLS-handshake
+    // poll handler, and the underlying connection (whose close cancels its own connect).
+    disarmConnectTimer();
     if(ssl) {
+        if (netConn)
+            DeregisterFDEvenHandler();
         auto ctx = SSL_get_SSL_CTX(ssl);
         SSL_free(ssl);         /* release SSL state */
         if (privateCtx)
@@ -499,6 +635,11 @@ SslNetworkConnection::CloseNClear(tString location)
         netConn->CloseConn(location);
         // netConn = nullptr;
     }
+    // Drop the pending callback state so a cancel does not keep a handler->self cycle alive.
+    asyncConnectHandler       = nullptr;
+    nonBlockingConnectHandler = nullptr;
+    asyncConnectPtr           = nullptr;
+    connectEventTag           = "";
     return 0;
 }
 
@@ -525,7 +666,6 @@ SslNetworkConnection::GetServerName()
     return "";
 }
 
-
 len_t
 SslNetworkConnection::HandleFDRead(PollableFDPtr)
 {
@@ -544,11 +684,11 @@ len_t
 SslNetworkConnection::HandleFDError(PollableFDPtr fdPtr, int16_t ecode)
 {
     LOGD("Closing by `HandleFDErrorWTag` for fd: ", fdPtr->GetFd(), " errno: ", ecode);
-    // Same order as handleFD. netConn stays set: the handler may still call
-    // methods that go through it.
     DeregisterFDEvenHandler();
-    CloseConn();
-    asyncConnectHandler->SslConnectionFailed(thisPtr, asyncConnectPtr);
+    netConn->CloseConn();
+    netConn = nullptr;
+    // SSL_free(ssl);
+    fireConnectionFailed();
     return 0;
 }
 
@@ -599,16 +739,21 @@ SslNetworkConnection::loadBaseCertificate(SSL_CTX *ctx, tString certificate)
     cert = PEM_read_bio_X509(bio, NULL, 0, NULL);
     if (!cert) {
         LOGSSLF("Unable to create BIO for certificate");
+        BIO_free(bio);
         throw CertificateException("Unable to create BIO for certificate");
     }
 
     if (!SSL_CTX_add_client_CA(ctx, cert)) {
         LOGSSLF("Unable to add certificate to SSL context");
+        X509_free(cert);
+        BIO_free(bio);
         throw CertificateException("Unable to use certificate in SSL context");
     }
 
     if (!SSL_CTX_use_certificate(ctx, cert)) {
         LOGSSLF("Unable to use certificate in SSL context");
+        X509_free(cert);
+        BIO_free(bio);
         throw CertificateException("Unable to use certificate in SSL context");
     }
 
@@ -621,24 +766,21 @@ SslNetworkConnection::handleFD()
 {
     // Establish a secure connection
     LOGT("Handling connect");
-    // Deregister and close before the callback:
-    // the handler may drop the last reference to this object.
-    // SSL_get_error is only reliable with an empty error queue (seen on Windows).
     ERR_clear_error();
     auto ret = SSL_connect(ssl);
     switch(ret) {
         case 0:
-            LOGD("SSL connection failed: ", netConn->GetPeerAddress(), netConn->GetFd());
+            LOGD("SSL connection failed: ", netConn);
             DeregisterFDEvenHandler();
+            fireConnectionFailed();
             CloseConn();
-            asyncConnectHandler->SslConnectionFailed(thisPtr, asyncConnectPtr);
             return 0;
         case 1:
-            LOGD("SSL connected: ", netConn->GetPeerAddress(), netConn->GetFd());
+            LOGD("SSL connected: ", netConn);
             connected = true;
             asyncConnectCompleted = true;
             DeregisterFDEvenHandler();
-            asyncConnectHandler->SslConnected(thisPtr, asyncConnectPtr);
+            fireConnected();
             return 1;
         default:
         {
@@ -647,24 +789,23 @@ SslNetworkConnection::handleFD()
             char reason[256] = "";
             ERR_error_string_n(ERR_peek_error(), reason, sizeof(reason));
             ERR_clear_error();
-            // ConnectAsync registered this object, not netConn.
             switch (sslErr)
             {
             case SSL_ERROR_WANT_READ:
                 LOGT("Enabling READPOLL", netConn->GetFd());
-                EnableReadPoll();
-                DisableWritePoll();
+                netConn->EnableReadPoll();
+                netConn->DisableWritePoll();
                 return ret;
             case SSL_ERROR_WANT_WRITE:
                 LOGT("Enabling WRITE", netConn->GetFd());
-                EnableWritePoll();
-                DisableReadPoll();
+                netConn->EnableWritePoll();
+                netConn->DisableReadPoll();
                 return ret;
             default:
-                LOGE("Cannot connect as unknown error: ", sslErr, reason, sysErr, netConn->GetPeerAddress(), netConn->GetFd());
+                LOGE("Cannot connect as unknown error: ", sslErr, reason, sysErr, netConn);
                 DeregisterFDEvenHandler();
+                fireConnectionFailed();
                 CloseConn();
-                asyncConnectHandler->SslConnectionFailed(thisPtr, asyncConnectPtr);
             }
             return ret;
         }
@@ -707,10 +848,32 @@ SslNetworkConnection::CreateSslContext(int minVersion, int maxVersion, tString c
     }
     SSL_CTX_set_min_proto_version(ctx, minVersion);
     SSL_CTX_set_max_proto_version(ctx, maxVersion);
+    EnablePostQuantumGroups(ctx);
 
     loadBaseCertificate(ctx, certificate);
     return ctx;
 }
+
+// OpenSSL 3.5+ group-tuple syntax: OpenSSL's default list with every
+// ML-KEM group added to the first tuple. Older OpenSSL rejects it and
+// keeps its own defaults.
+#define PINGGY_TLS_GROUPS \
+    "?*X25519MLKEM768:?SecP384r1MLKEM1024:?SecP256r1MLKEM768:?MLKEM1024:?MLKEM768" \
+    " / ?*X25519:?secp256r1" \
+    " / ?X448:?secp384r1:?secp521r1" \
+    " / ?ffdhe2048:?ffdhe3072"
+
+bool
+SslNetworkConnection::EnablePostQuantumGroups(SSL_CTX *ctx)
+{
+    if (SSL_CTX_set1_groups_list(ctx, PINGGY_TLS_GROUPS) == 1)
+        return true;
+    ERR_clear_error();
+    LOGI("Post-quantum TLS groups unavailable in", OpenSSL_version(OPENSSL_VERSION), "; using library defaults");
+    return false;
+}
+
+#undef PINGGY_TLS_GROUPS
 
 } /* namespace net */
 

@@ -140,6 +140,7 @@ PollController::ExecuteCurrentTasks()
         auto task = immediateTaskQueue.top();
         immediateTaskQueue.pop();
         task->Fire();
+        task->DisArm();
     }
 
     while (taskQueue.size() > 0) {
@@ -157,6 +158,8 @@ PollController::ExecuteCurrentTasks()
             task->deadline += task->timeout;
             LOGT("Repeat pushing");
             taskQueue.push(task);
+        } else {
+            task->DisArm();
         }
     }
 }

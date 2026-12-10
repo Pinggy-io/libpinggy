@@ -371,16 +371,24 @@ extern "C" {
 
 
 
-#define ExpectException(x)                                              \
+
+#define reportCapiException(what)                                       \
+    do {                                                                \
+        if (exception_callback) {                                       \
+            exception_callback("CPP exception:", what);                 \
+        } else {                                                        \
+            LOGE("No exception handler found");                         \
+        }                                                               \
+    } while(0)
+
+#define ExpectException(...)                                            \
     do {                                                                \
         try{                                                            \
-            x                                                           \
+            __VA_ARGS__                                                 \
         } catch (const std::exception &e) {                             \
-            if (exception_callback) {                                   \
-                exception_callback("CPP exception:", e.what());         \
-            } else {                                                    \
-                LOGE("No exception handler found");                     \
-            }                                                           \
+            reportCapiException(e.what());                              \
+        } catch (...) {                                                 \
+            reportCapiException("unknown exception");                   \
         }                                                               \
     } while(0)
 
@@ -611,6 +619,30 @@ pinggy_config_set_reconnect_interval(pinggy_ref_t ref, pinggy_uint16_t interval)
     }
     ExpectException(
         sdkConf->SetAutoReconnectInterval(interval);
+    );
+}
+PINGGY_EXPORT pinggy_void_t
+pinggy_config_set_connect_timeout_ms(pinggy_ref_t ref, pinggy_uint32_t connect_timeout_ms)
+{
+    auto sdkConf = getSDKConfig(ref);
+    if (!sdkConf) {
+        LOGE("No sdkConf found for the ref:", ref);
+        return;
+    }
+    ExpectException(
+        sdkConf->SetConnectTimeout(connect_timeout_ms); // tDuration base unit is MILLISECOND
+    );
+}
+PINGGY_EXPORT pinggy_void_t
+pinggy_config_set_establish_timeout_ms(pinggy_ref_t ref, pinggy_uint32_t establish_timeout_ms)
+{
+    auto sdkConf = getSDKConfig(ref);
+    if (!sdkConf) {
+        LOGE("No sdkConf found for the ref:", ref);
+        return;
+    }
+    ExpectException(
+        sdkConf->SetEstablishTimeout(establish_timeout_ms); // tDuration base unit is MILLISECOND
     );
 }
 //======
@@ -974,6 +1006,28 @@ pinggy_config_get_reconnect_interval(pinggy_ref_t ref)
     return sdkConf->GetAutoReconnectInterval();
 }
 
+PINGGY_EXPORT pinggy_uint32_t
+pinggy_config_get_connect_timeout_ms(pinggy_ref_t ref)
+{
+    auto sdkConf = getSDKConfig(ref);
+    if (!sdkConf) {
+        LOGE("No sdkConf found for the ref:", ref);
+        return 0;
+    }
+    return sdkConf->GetConnectTimeout(); // tDuration base unit is MILLISECOND
+}
+
+PINGGY_EXPORT pinggy_uint32_t
+pinggy_config_get_establish_timeout_ms(pinggy_ref_t ref)
+{
+    auto sdkConf = getSDKConfig(ref);
+    if (!sdkConf) {
+        LOGE("No sdkConf found for the ref:", ref);
+        return 0;
+    }
+    return sdkConf->GetEstablishTimeout(); // tDuration base unit is MILLISECOND
+}
+
 //====
 
 PINGGY_EXPORT pinggy_const_int_t
@@ -1152,11 +1206,14 @@ pinggy_tunnel_initiate(pinggy_ref_t ref)
         LOGE("No sdkConf found for the ref:", ref);
         return INVALID_PINGGY_REF;
     }
-    auto ev = NewApiEventHandlerPtr();
-    auto sdk = sdk::NewSdkPtr(sdkConf, ev);
-    auto sdkRef = getRef(sdk);
-    ev->sdk = sdkRef;
-    return sdkRef;
+    ExpectException(
+        auto ev = NewApiEventHandlerPtr();
+        auto sdk = sdk::NewSdkPtr(sdkConf, ev);
+        auto sdkRef = getRef(sdk);
+        ev->sdk = sdkRef;
+        return sdkRef;
+    );
+    return INVALID_PINGGY_REF;
 }
 
 pinggy_bool_t
@@ -1167,21 +1224,14 @@ pinggy_tunnel_start_isblocking(pinggy_ref_t ref, bool blocking)
         LOGE("null sdk");
         return pinggy_false;
     }
-    try {
-        if (!sdk->Start(blocking)) {
-            LOGE("Failed to start in blocking");
-            return pinggy_false;
-        }
-    } catch (const std::exception &e) {
-        if (exception_callback) {
-            exception_callback("CPP exception:", e.what());
-        } else {
-            LOGE("No exception handler found");
-        }
-        return pinggy_false;
-    }
 
-    return pinggy_true;
+    ExpectException(
+        if (sdk->Start(blocking))
+            return pinggy_true;
+        else
+            LOGE("Failed to start in blocking");
+    );
+    return pinggy_false;
 }
 
 PINGGY_EXPORT pinggy_bool_t
@@ -1210,16 +1260,11 @@ pinggy_tunnel_resume_timeout(pinggy_ref_t ref, pinggy_int32_t timeout)
         LOGE("null sdk");
         return pinggy_false;
     }
-    try {
+
+    ExpectException(
         return sdk->ResumeTunnel(timeout) ? pinggy_true : pinggy_false;
-    } catch (const std::exception &e) {
-        if (exception_callback) {
-            exception_callback("CPP exception:", e.what());
-        } else {
-            LOGE("No exception handler found");
-        }
-        return pinggy_false;
-    }
+    );
+    return pinggy_false;
 }
 
 PINGGY_EXPORT pinggy_bool_t
@@ -1230,16 +1275,11 @@ pinggy_tunnel_stop(pinggy_ref_t ref)
         LOGE("null sdk");
         return pinggy_false;
     }
-    try {
-        return sdk->Stop();
-    } catch (const std::exception &e) {
-        if (exception_callback) {
-            exception_callback("CPP exception:", e.what());
-        } else {
-            LOGE("No exception handler found");
-        }
-        return pinggy_false;
-    }
+
+    ExpectException(
+        return sdk->Stop() ? pinggy_true : pinggy_false;
+    );
+    return pinggy_false;
 }
 
 PINGGY_EXPORT pinggy_bool_t
@@ -1250,16 +1290,11 @@ pinggy_tunnel_is_active(pinggy_ref_t ref)
         LOGE("null sdk");
         return pinggy_false;
     }
-    try {
-        return sdk->IsTunnelActive();
-    } catch (const std::exception &e) {
-        if (exception_callback) {
-            exception_callback("CPP exception:", e.what());
-        } else {
-            LOGE("No exception handler found");
-        }
-        return pinggy_false;
-    }
+
+    ExpectException(
+        return sdk->IsTunnelActive() ? pinggy_true : pinggy_false;
+    );
+    return pinggy_false;
 }
 
 PINGGY_EXPORT pinggy_bool_t
@@ -1271,16 +1306,10 @@ pinggy_tunnel_start_web_debugging(pinggy_ref_t ref, pinggy_const_char_p_t listen
         return pinggy_false;
     }
 
-    try {
+    ExpectException(
         auto addr = sdk->StartWebDebugging(EmptyStringIfNull(listening_addr));
         return addr.empty() ? pinggy_false : pinggy_true;
-    } catch (const std::exception &e) {
-        if (exception_callback) {
-            exception_callback("CPP exception:", e.what());
-        } else {
-            LOGE("No exception handler found");
-        }
-    }
+    );
     return pinggy_false;
 }
 
@@ -1292,17 +1321,10 @@ pinggy_tunnel_request_additional_forwarding(pinggy_ref_t ref, pinggy_const_char_
         LOGE("null sdk");
         return;
     }
-    try {
+    ExpectException(
         //tString forwardingType, tString bindingUrl, tString forwardTo
-        return sdk->RequestAdditionalForwarding(EmptyStringIfNull(forwarding_type), EmptyStringIfNull(bindingAddr), EmptyStringIfNull(forwardTo));
-    } catch (const std::exception &e) {
-        if (exception_callback) {
-            exception_callback("CPP exception:", e.what());
-        } else {
-            LOGE("No exception handler found");
-        }
-        return;
-    }
+        sdk->RequestAdditionalForwarding(EmptyStringIfNull(forwarding_type), EmptyStringIfNull(bindingAddr), EmptyStringIfNull(forwardTo));
+    );
 }
 
 PINGGY_EXPORT pinggy_void_t
@@ -1313,15 +1335,9 @@ pinggy_tunnel_start_usage_update(pinggy_ref_t ref)
         LOGE("null sdk");
         return;
     }
-    try {
+    ExpectException(
         sdk->StartUsagesUpdate();
-    } catch (const std::exception &e) {
-        if (exception_callback) {
-            exception_callback("CPP exception:", e.what());
-        } else {
-            LOGE("No exception handler found");
-        }
-    }
+    );
 }
 
 PINGGY_EXPORT pinggy_void_t
@@ -1332,15 +1348,9 @@ pinggy_tunnel_stop_usage_update(pinggy_ref_t ref)
         LOGE("null sdk");
         return;
     }
-    try {
+    ExpectException(
         sdk->StopUsagesUpdate();
-    } catch (const std::exception &e) {
-        if (exception_callback) {
-            exception_callback("CPP exception:", e.what());
-        } else {
-            LOGE("No exception handler found");
-        }
-    }
+    );
 }
 
 PINGGY_EXPORT pinggy_const_int_t
@@ -1405,15 +1415,9 @@ pinggy_tunnel_get_webdebugging_port(pinggy_ref_t ref)
         LOGE("null sdk");
         return 0;
     }
-    try {
+    ExpectException(
         return sdk->GetWebDebugListeningPort();
-    } catch (const std::exception &e) {
-        if (exception_callback) {
-            exception_callback("CPP exception:", e.what());
-        } else {
-            LOGE("No exception handler found");
-        }
-    }
+    );
     return 0;
 }
 
@@ -1646,8 +1650,10 @@ pinggy_tunnel_channel_accept(pinggy_ref_t channelRef)
     auto channel = getSdkChannelWraper(channelRef);
     if (!channel)
         return pinggy_false;
-
-    return channel->Accept() ? pinggy_true : pinggy_false;
+    ExpectException(
+        return channel->Accept() ? pinggy_true : pinggy_false;
+    );
+    return pinggy_false;
 }
 
 PINGGY_EXPORT pinggy_bool_t
@@ -1659,7 +1665,10 @@ pinggy_tunnel_channel_reject(pinggy_ref_t channelRef, pinggy_char_p_t reason)
 
     pinggy_free_ref(channelRef);
 
-    return channel->Reject(EmptyStringIfNull(reason)) ? pinggy_true : pinggy_false;
+    ExpectException(
+        return channel->Reject(EmptyStringIfNull(reason)) ? pinggy_true : pinggy_false;
+    );
+    return pinggy_false;
 }
 
 PINGGY_EXPORT pinggy_bool_t
@@ -1669,7 +1678,10 @@ pinggy_tunnel_channel_close(pinggy_ref_t channelRef)
     if (!channel)
         return pinggy_false;
 
-    return channel->Close() ? pinggy_true : pinggy_false;
+    ExpectException(
+        return channel->Close() ? pinggy_true : pinggy_false;
+    );
+    return pinggy_false;
 }
 
 PINGGY_EXPORT pinggy_raw_len_t
@@ -1682,9 +1694,12 @@ pinggy_tunnel_channel_send(pinggy_ref_t channelRef, pinggy_const_char_p_t data, 
     if (len <= 0)
         return len;
 
-    auto rawData = NewRawDataPtr(data, len);
+    ExpectException(
+        auto rawData = NewRawDataPtr(data, len);
 
-    return (pinggy_raw_len_t)channel->Send(rawData);
+        return (pinggy_raw_len_t)channel->Send(rawData);
+    );
+    return -1;
 }
 
 PINGGY_EXPORT pinggy_raw_len_t
@@ -1697,16 +1712,19 @@ pinggy_tunnel_channel_recv(pinggy_ref_t channelRef, pinggy_char_p_t data, pinggy
     if (len <= 0)
         return len;
 
-    auto [a, b] = channel->Recv(len);
-    auto ret = a;
-    auto rawData = b;
-    if (ret <= 0) {
-        return ret;
-    }
+    ExpectException(
+        auto [a, b] = channel->Recv(len);
+        auto ret = a;
+        auto rawData = b;
+        if (ret <= 0) {
+            return ret;
+        }
 
-    memcpy(data, rawData->GetData(), rawData->Len);
+        memcpy(data, rawData->GetData(), rawData->Len);
 
-    return rawData->Len;
+        return rawData->Len;
+    );
+    return -1;
 }
 
 PINGGY_EXPORT pinggy_bool_t

@@ -23,7 +23,9 @@
 #include <string.h>
 #include <utils/Json.hh>
 #include <platform/platform.h>
+#ifdef __PINGGY_ALLOW_NETWORK_ADDRESS_CACHING__
 #include "AddressCache.hh"
+#endif
 
 
 namespace net {
@@ -75,8 +77,6 @@ NetworkConnectionImpl::NetworkConnectionImpl(tString host, tString port, bool bl
         blocking(false),
         tryAgain(false),
         connecting(false),
-        cachedAddressTried(false),
-        fetchAddressFromSystem(false),
         hostToConnect(host),
         portToConnect(port)
 {
@@ -104,9 +104,7 @@ NetworkConnectionImpl::NetworkConnectionImpl(tString path) :
         lastReturn(0),
         blocking(false),
         tryAgain(false),
-        connecting(false),
-        cachedAddressTried(false),
-        fetchAddressFromSystem(false)
+        connecting(false)
 {
     bzero(&currentAddress, sizeof(currentAddress));
     auto sock = app_uds_client_connect(path.c_str());
@@ -131,9 +129,7 @@ NetworkConnectionImpl::NetworkConnectionImpl(sock_t fd) :
         lastReturn(0),
         blocking(false),
         tryAgain(false),
-        connecting(false),
-        cachedAddressTried(false),
-        fetchAddressFromSystem(false)
+        connecting(false)
 {
     bzero(&currentAddress, sizeof(currentAddress));
     soType = get_socket_type(fd);
@@ -153,9 +149,7 @@ NetworkConnectionImpl::NetworkConnectionImpl(sock_t fd, SocketAddressPtr peerAdd
         lastReturn(0),
         blocking(false),
         tryAgain(false),
-        connecting(false),
-        cachedAddressTried(false),
-        fetchAddressFromSystem(false)
+        connecting(false)
 {
     bzero(&currentAddress, sizeof(currentAddress));
     soType = get_socket_type(fd);
@@ -223,6 +217,17 @@ NetworkConnectionImpl::CreateConnectionPair()
 int
 NetworkConnectionImpl::CloseNClear(tString location)
 {
+    // Closing cancels an in-progress connect. connectTimer is set only while one is registered.
+    if (connectTimer) {
+        connectTimer->DisArm();
+        connectTimer = nullptr;
+        DeregisterConnectHandler();
+    }
+    connecting          = false;
+    connectEventHandler = nullptr;
+    connectEventPtr     = nullptr;
+    connectEventTag     = "";
+
     int ret = 0;
     if(IsValidSocket(fd)) {
         LOGD(this, location, "Closing connection:", thisPtr);
@@ -264,10 +269,11 @@ NetworkConnectionImpl::HandleConnect()
         connectEventHandler = nullptr;
         connectEventPtr     = nullptr;
         connectEventTag     = "";
-
+#ifdef __PINGGY_ALLOW_NETWORK_ADDRESS_CACHING__
         if (!currentAddress.cached) {
             AddressCache::GetInstance()->SetAddrInfo(hostToConnect, portToConnect, true, currentAddress);
         }
+#endif
     } else {
         LOGT("Failed to connect");
         CloseNCleanSocket(fd);
@@ -303,12 +309,14 @@ NetworkConnectionImpl::tryNonBlockingConnect()
                 connectEventHandler = nullptr;
                 connectEventPtr     = nullptr;
                 connectEventTag     = "";
+#ifdef __PINGGY_ALLOW_NETWORK_ADDRESS_CACHING__
                 if (!currentAddress.cached) {
                     AddressCache::GetInstance()->SetAddrInfo(hostToConnect, portToConnect, true, currentAddress);
                 }
+#endif
             } else {
                 RegisterConnectHandler();
-                connectTimer = GetPollController()->SetTimeout(5*SECOND, thisPtr, &NetworkConnectionImpl::connectTimeoutOccured);
+                connectTimer = GetPollController()->SetTimeout(connectionTimeout, thisPtr, &NetworkConnectionImpl::connectTimeoutOccured);
                 LOGT("Setting timer: fd:", fd, (currentAddress.family==AF_INET?"IPv6":"IPv4"));
             }
             return;
@@ -341,6 +349,7 @@ bool
 NetworkConnectionImpl::getNextAddressToConnect()
 {
     currentAddress = sock_addrinfo{};
+#ifdef __PINGGY_ALLOW_NETWORK_ADDRESS_CACHING__
     if (!cachedAddressTried) {
         cachedAddressTried = true;
         fetchAddressFromSystem = true;
@@ -351,6 +360,9 @@ NetworkConnectionImpl::getNextAddressToConnect()
             return true;
         }
     }
+#else
+    bool fetchAddressFromSystem = true;
+#endif
 
     if (fetchAddressFromSystem) {
         fetchAddressFromSystem = false;
@@ -599,7 +611,7 @@ NetworkConnectionImpl::SetBlocking(bool block)
 }
 
 void
-NetworkConnectionImpl::Connect(NonBlockingConnectEventHandlerPtr handler,
+NetworkConnectionImpl::ConnectAsync(NonBlockingConnectEventHandlerPtr handler,
                                     pinggy::VoidPtr ptr, tString tag)
 {
     if (netState.Connected || connecting)
@@ -610,22 +622,6 @@ NetworkConnectionImpl::Connect(NonBlockingConnectEventHandlerPtr handler,
     connectEventPtr     = ptr;
     connecting = true;
     tryNonBlockingConnect();
-}
-
-void
-NetworkConnectionImpl::CancelConnect()
-{
-    // connectTimer is set only while a connect is registered.
-    if (connectTimer) {
-        connectTimer->DisArm();
-        connectTimer = nullptr;
-        DeregisterConnectHandler();
-    }
-    connecting          = false;
-    connectEventHandler = nullptr;
-    connectEventPtr     = nullptr;
-    connectEventTag     = "";
-    CloseConn();
 }
 
 SocketStatPtr
@@ -651,7 +647,7 @@ NetworkConnection::GetSocketStat()
 }
 
 const AddressMetadata
-NetworkConnection::GetAddressMetadata()
+NetworkConnection::GetAddressMetadata(tUint32 flags)
 {
     auto localAddr  = GetLocalAddress();
     auto remoteAddr = GetPeerAddress();
@@ -661,13 +657,13 @@ NetworkConnection::GetAddressMetadata()
     metadata.RemoteIp   = remoteAddr->GetAddr();
     metadata.LocalPort  = htons(localAddr->GetPort());
     metadata.RemotePort = htons(remoteAddr->GetPort());
-    metadata.Flags      = Flags();
+    metadata.Flags      = htonl(flags);
 
     return metadata;
 }
 
 const ConnectionMetadata
-NetworkConnection::GetConnectionMetadata(tString indentifier, tString serverName)
+NetworkConnection::GetConnectionMetadata(tString indentifier, tString serverName, tUint32 flags)
 {
     if (serverName.empty())
         serverName = GetServerName();
@@ -676,7 +672,7 @@ NetworkConnection::GetConnectionMetadata(tString indentifier, tString serverName
     }
     ConnectionMetadata metadata;
     bzero(&metadata, sizeof(metadata));
-    metadata.AddrMetadata  = GetAddressMetadata();
+    metadata.AddrMetadata  = GetAddressMetadata(flags);
     metadata.ConnType      = 0;
     metadata.ServerNameLen = htons((tUint16)serverName.length());
 
@@ -772,19 +768,6 @@ NetworkConnection::Peek(len_t nbyte)
 
 
 } /* namespace net */
-
-std::ostream &
-operator<<(std::ostream &os, net::tConnType &connType)
-{
-    os << "ConnType{";
-    os << "HandlerType: " << connType.HandlerType << ", ";
-    os << "SourceType: " << connType.SourceType << ", ";
-    os << "ContentType: " << connType.ContentType << ", ";
-    os << "ProtocolType: " << connType.ProtocolType << ", ";
-    os << "Raw: " << connType.Raw;
-    os << "}";
-    return os;
-}
 
 
 INCLUDE_MEMORY_DUMP_DEFINITION

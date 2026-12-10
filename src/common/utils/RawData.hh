@@ -64,6 +64,9 @@ struct RawData : virtual pinggy::SharedObject{
     AddData(std::string str);
 
     bool
+    AddData(const char *str);
+
+    bool
     AddData(RawDataPtr other);
 
     bool

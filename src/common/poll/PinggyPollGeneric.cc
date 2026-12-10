@@ -28,8 +28,9 @@ struct FdMetaData : public virtual PollState {
     bool                        et;
     bool                        dummyIn;
     bool                        dummyOut;
+    tUint64                     gen;
 
-    FdMetaData(bool in, bool out, bool et): in(in), out(out), et(et), dummyIn(false), dummyOut(false) {}
+    FdMetaData(bool in, bool out, bool et): in(in), out(out), et(et), dummyIn(false), dummyOut(false), gen(0) {}
 
     int
     GetNumOps() const           { return !!in + !!out; }
@@ -104,8 +105,7 @@ PollControllerGeneric::PollControllerGeneric():
     sock_t fds[2];
     int ret = app_socketpair(AF_UNIX, SOCK_STREAM, 0, fds);
     if (ret < 0) {
-        LOGEE("Error with socket pair");
-        exit(EXIT_FAILURE);
+        ABORT_WITH_MSG(app_get_errno(), app_get_strerror(app_get_errno()) << ":", "Error with socket pair");
     }
     LOGT("socket pair: ", fds[0], fds[1]);
     set_close_on_exec(fds[0]);
@@ -144,7 +144,9 @@ void PollControllerGeneric::RegisterHandler(PollEventHandlerPtr handler, bool ed
     Assert(fd > 0);
     Assert(fds.find(fd) == fds.end());
     fds[fd] = handler;
-    socketState[fd] = NewFdMetaDataPtr(false, false, edgeTriggered);
+    auto meta = NewFdMetaDataPtr(false, false, edgeTriggered);
+    meta->gen = ++fdRegSeq;
+    socketState[fd] = meta;
 
     registerFd(fd);
 
@@ -161,6 +163,7 @@ void PollControllerGeneric::DisableReader(PollEventHandlerPtr handler)
     }
     sock_t fd = handler->GetFd();
     enableDisableHandler(fd, POLLIN, false);
+    dummyReadPoll.erase(fd);
 }
 
 void PollControllerGeneric::EnableReader(PollEventHandlerPtr handler)
@@ -173,6 +176,9 @@ void PollControllerGeneric::EnableReader(PollEventHandlerPtr handler)
     }
     sock_t fd = handler->GetFd();
     enableDisableHandler(fd, POLLIN, true);
+    auto it = socketState.find(fd);
+    if (it != socketState.end() && it->second->dummyIn)
+        dummyReadPoll.insert(fd);
 }
 
 void PollControllerGeneric::DisableWriter(PollEventHandlerPtr handler)
@@ -371,6 +377,15 @@ tInt32 PollControllerGeneric::PollOnce(tInt32 argTimeout)
         return -1;
     }
 
+    if (ret > 0) {
+        if ((int)eventGen.size() < numPollEventsForIterator)
+            eventGen.resize(numPollEventsForIterator);
+        for (auto i = 0; i < numPollEventsForIterator; i++) {
+            auto it = socketState.find(pollEventsForIterator[i].fd);
+            eventGen[i] = (it != socketState.end()) ? it->second->gen : 0;
+        }
+    }
+
     ExecuteCurrentTasks();
 
     if (ret > 0) { //if timeout happen, poll return 0
@@ -402,12 +417,20 @@ tInt32 PollControllerGeneric::PollOnce(tInt32 argTimeout)
                     socketState.erase(eventFd);
                 continue;
             }
+            if(socketState[eventFd]->gen != eventGen[i]) {
+                newDummyPoll.erase(eventFd);
+                continue;
+            }
 
             newDummyPoll.erase(eventFd);
+            socketState[eventFd]->dummyIn = false;
             auto entry = fds[eventFd];
             auto ev = pfd->revents;
             if (ev & POLLIN) {
                 entry->HandlePollRecv();
+            }
+            if (fds.find(eventFd) == fds.end() || socketState[eventFd]->gen != eventGen[i]) {
+                continue;
             }
             if (ev & POLLOUT) {
                 entry->HandlePollSend();
@@ -432,9 +455,8 @@ tInt32 PollControllerGeneric::PollOnce(tInt32 argTimeout)
                 continue;
 
             if(socketState[eventFd]->in) {
+                socketState[eventFd]->dummyIn = false;
                 fds[eventFd]->HandlePollRecv();
-            } else {
-                dummyReadPoll.insert(eventFd);
             }
         }
 

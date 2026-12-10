@@ -48,16 +48,14 @@ PollControllerLinux::PollControllerLinux():
     pollfd = kqueue();
     func = "kqueue ";
     if (pollfd == -1) {
-        LOGE(func << app_get_errno() << " " << app_get_strerror(app_get_errno()));
-        exit(EXIT_FAILURE);
+        ABORT_WITH_MSG(func << app_get_errno() << " " << app_get_strerror(app_get_errno()));
     }
     set_close_on_exec(pollfd);
 
     sock_t fds[2];
     int ret = app_socketpair(AF_UNIX, SOCK_STREAM, 0, fds);
     if (ret < 0) {
-        LOGEE("Error with socket pair");
-        exit(EXIT_FAILURE);
+        ABORT_WITH_MSG(app_get_errno(), app_get_strerror(app_get_errno()) << ":", "Error with socket pair");
     }
     LOGT("socket pair: ", fds[0], fds[1]);
     set_close_on_exec(fds[0]);
@@ -111,6 +109,15 @@ tInt32 PollControllerLinux::PollOnce(tInt32 argTimeout)
         return -1;
     }
 
+    if (nfds > 0) {
+        if ((int)eventGen.size() < nfds)
+            eventGen.resize(nfds);
+        for (int n = 0; n < nfds; ++n) {
+            auto it = socketState.find((sock_t)pollEvents[n].ident);
+            eventGen[n] = (it != socketState.end()) ? it->second->gen : 0;
+        }
+    }
+
     ExecuteCurrentTasks();
 
     if (nfds > 0) { //if timeout happen, kqueue return 0
@@ -147,6 +154,10 @@ tInt32 PollControllerLinux::PollOnce(tInt32 argTimeout)
                     socketState.erase(eventFd);
                 continue;
             }
+            if(socketState[eventFd]->gen != eventGen[n]) {
+                newDummyPoll.erase(eventFd);
+                continue;
+            }
             newDummyPoll.erase(eventFd);
             socketState[eventFd]->dummyIn = false;
             socketState[eventFd]->dummyOut = false;
@@ -169,11 +180,8 @@ tInt32 PollControllerLinux::PollOnce(tInt32 argTimeout)
                 continue;
 
             if(socketState[eventFd]->in) {
-                fds[eventFd]->HandlePollRecv();
                 socketState[eventFd]->dummyIn = false;
-            } else {
-                dummyReadPoll.insert(eventFd);
-                socketState[eventFd]->dummyOut = false;
+                fds[eventFd]->HandlePollRecv();
             }
         }
 
@@ -220,8 +228,7 @@ void PollControllerLinux::enableDisableHandler(sock_t fd, uint mode, bool enable
     EV_SET(&ev, fd, evFilt, flags, 0, 0, 0);
 
     if (kevent(pollfd, &ev, 1, NULL, 0, NULL) == -1) {
-        LOGEE("kevent");
-        exit(1);
+        ABORT_WITH_MSG(app_get_errno(), app_get_strerror(app_get_errno()) << ":", "kevent");
     }
 }
 
@@ -231,8 +238,7 @@ void PollControllerLinux::registerNotificationFd()
     struct kevent ev;
     EV_SET(&ev, fd, EVFILT_READ, EV_ADD, 0, 0, 0);
     if (kevent(pollfd, &ev, 1, NULL, 0, NULL) == -1) {
-        LOGEE("kevent");
-        exit(1);
+        ABORT_WITH_MSG(app_get_errno(), app_get_strerror(app_get_errno()) << ":", "kevent");
     }
 }
 

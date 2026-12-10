@@ -5,7 +5,7 @@ set PROJECT_ROOT=%USERPROFILE%\pinggy
 cd "%PROJECT_ROOT%"
 
 REM Set the OpenSSL version and download URL
-set OPENSSL_VERSION=3.3.1
+set OPENSSL_VERSION=3.5.5
 set OPENSSL_URL=https://www.openssl.org/source/openssl-%OPENSSL_VERSION%.tar.gz
 
 REM Set download and extraction paths
@@ -73,6 +73,21 @@ for %%i in (%NATIVE_ARCHES%) do (
         )
     )
 )
+
+:package
+
+for %%i in (%NATIVE_ARCHES%) do (
+    if exist "%CURDIR%\OpenSSL-%OPENSSL_VERSION%-windows-%%i.zip" del /f "%CURDIR%\OpenSSL-%OPENSSL_VERSION%-windows-%%i.zip"
+    echo Packaging OpenSSL for %%i ...
+    powershell -NoProfile -Command "& { New-Item -ItemType Directory -Force -Path '$env:TEMP\OpenSSL\%%i' | Out-Null; Copy-Item '%HOMEDRIVE%\OpenSSL\%%i\*' '$env:TEMP\OpenSSL\%%i\' -Recurse -Force; Compress-Archive -Path '$env:TEMP\OpenSSL' -DestinationPath '%CURDIR%\OpenSSL-%OPENSSL_VERSION%-windows-%%i.zip' -Force; Remove-Item '$env:TEMP\OpenSSL' -Recurse -Force }"
+    if errorlevel 1 (
+        echo Failed to package OpenSSL for %%i
+        exit /b 1
+    )
+    echo Created %CURDIR%\OpenSSL-%OPENSSL_VERSION%-windows-%%i.zip
+)
+
+powershell -NoProfile -Command "& { Set-Location '%HOMEDRIVE%\'; Compress-Archive -Path 'OpenSSL' -DestinationPath '%CURDIR%\OpenSSL-%OPENSSL_VERSION%-windows-all_arch.zip' -Force }"
 
 :end
 

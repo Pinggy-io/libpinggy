@@ -24,7 +24,8 @@
 
 #include "SslNetworkConnection.hh"
 #include "ConnectionListener.hh"
-#include <poll/ThreadPool.hh>
+#include <poll/PinggyPoll.hh>
+#include <poll/PollableFD.hh>
 #include <utils/Utils.hh>
 
 namespace net {
@@ -37,7 +38,7 @@ public:
 };
 DeclareSharedPtr(SslAcceptEventHandler);
 
-class SslConnectionListener: public virtual ConnectionListener, public common::ThreadPoolEventHandler
+class SslConnectionListener: public virtual ConnectionListener
 {
 public:
     SslConnectionListener();
@@ -48,8 +49,14 @@ public:
 
     SslConnectionListener(ConnectionListenerPtr connListener);
 
+    virtual void
+    __Init() override;
+
     virtual
     ~SslConnectionListener();
+
+    virtual void
+    SetAcceptSslAsyncTimeout(tDuration ms);
 
     virtual void
     InitiateSSL(tString keyPath, tString chainPath);
@@ -59,6 +66,12 @@ public:
 
     virtual void
     AddCertificate(tString keyPath, tString chainPath);
+
+    virtual bool
+    IsHttp2Allowed()            { return allowHttp2; }
+
+    virtual void
+    SetHttp2Allowed(bool val);
 
     virtual bool
     StartListening() override;
@@ -93,22 +106,16 @@ public:
                                 { connectionListener->SetSendTimeoutms(timeout); }
 
     virtual void
-    AcceptSslWithThread(NetworkConnectionPtr netConn, pinggy::VoidPtr ptr = nullptr);
-
-    virtual void
     AcceptSslAsync(NetworkConnectionPtr netConn, pinggy::VoidPtr ptr = nullptr);
 
     virtual void
-    RegisterAcceptSslHandler(common::PollControllerPtr pollController, SslAcceptEventHandlerPtr handler, bool thread);
+    RegisterAcceptSslHandler(common::PollControllerPtr pollController, SslAcceptEventHandlerPtr handler);
 
     virtual void
     DeregisterAcceptSslHandler(common::PollControllerPtr pollController);
 
     virtual void
-    EventOccured() override;
-
-    virtual void
-    CleanupBeforeExec()         { CloseConn(); if(threadPoolPtr) { threadPoolPtr->StopAfterFork(); } }
+    CleanupBeforeExec()         { CloseConn(); }
 
     virtual void
     SetFlagsForChild(uint32_t flags) override
@@ -175,9 +182,6 @@ protected:
     CloseNClear(tString) override;
 
 private:
-    virtual void
-    acceptSslInsideThread(sock_t, SSL *ssl, pinggy::VoidPtr ptr);
-
     len_t
     handleFDWPtr(PollableFDPtr, pinggy::VoidPtr ptr);
 
@@ -205,6 +209,9 @@ private:
     virtual sock_t
     GetFd() override;
 
+    void
+    acceptSslAsyncTimeoutHandler(tVoidPtr);
+
     SSL_CTX                    *defaultCtx;
     std::map<tString, SSL_CTX *>
                                 sslCtxs;
@@ -214,19 +221,12 @@ private:
     std::map<SSL_CTX *, CertificateFileDetailPtr>
                                 certificatePaths;
 
-    common::ThreadPoolPtr       threadPoolPtr;
     SslAcceptEventHandlerPtr    handler;
-
-    std::queue<std::tuple<sock_t, SSL *, bool, pinggy::VoidPtr> >
-                                acceptedNetworkConnections;
-    std::map<sock_t, net::NetworkConnectionPtr>
-                                acceptedNetConnInsideThread;
-
-    std::mutex                  mutex;
-    std::mutex                  reloadMutex;
 
     bool                        initiated;
     EVP_PKEY                   *selfSignedPkey;
+    tDuration                   acceptAsyncTimeout = 10*SECOND;
+    bool                        allowHttp2 = false;
 };
 
 DefineMakeSharedPtr(SslConnectionListener);

@@ -41,13 +41,16 @@ public:
 };
 DeclareSharedPtr(SslConnectHandler);
 
-class SslNetworkConnection: public NetworkConnection, public virtual FDEventHandler
+class SslNetworkConnection: public DialableNetworkConnection, public virtual FDEventHandler, public virtual NonBlockingConnectEventHandler
 {
 public:
     SslNetworkConnection(NetworkConnectionPtr netConn, tString serverName);
 
     virtual
     ~SslNetworkConnection();
+
+    bool
+    IsHttp2()                   { return isH2; }
 
     virtual void
     ShowClientCertificate() final;
@@ -59,10 +62,16 @@ public:
     SetBaseCertificate(tString pem) final;
 
     SslNetworkConnectionPtr
-    SetMinTlsVersion(int ver)       { minTlsVersion = ver; return thisPtr; }
+    SetMinTlsVersion(int ver)   { minTlsVersion = ver; return thisPtr; }
 
     SslNetworkConnectionPtr
-    SetMaxTlsVersion(int ver)       { maxTlsVersion = ver; return thisPtr; }
+    SetMaxTlsVersion(int ver)   { maxTlsVersion = ver; return thisPtr; }
+
+    /**
+     * One should use this before call ConnectAsync
+     */
+    virtual void
+    SetContext(SSL_CTX *ctx)    { pendingConnectCtx = ctx; }
 
     virtual void
     Connect(SSL_CTX *ctx = NULL) final;
@@ -71,7 +80,22 @@ public:
     ConnectAsync(common::TaskPtr onSuccess, common::TaskPtr onFailed, SSL_CTX *ctx = NULL, pinggy::VoidPtr data = nullptr) final;
 
     virtual void
-    ConnectAsync(SslConnectHandlerPtr connectHandler, pinggy::VoidPtr asyncConnectPtr, SSL_CTX *ctx = NULL) final;
+    ConnectAsync(SslConnectHandlerPtr connectHandler, pinggy::VoidPtr ptr = nullptr, tString tag = "") final;
+
+    //DialableNetworkConnection
+    virtual void
+    ConnectAsync(NonBlockingConnectEventHandlerPtr handler, pinggy::VoidPtr ptr = nullptr, tString tag = "") override;
+
+    virtual pinggy::VoidPtr
+    GetConnectEventPtr() override
+                                { return asyncConnectPtr; }
+
+    virtual tString
+    GetConnectEventTag() override
+                                { return connectEventTag; }
+
+    virtual void
+    SetConectTimeout(tDuration timeout) override;
 
     virtual ssize_t
     Read(void *data, size_t len, int flags = 0) override;
@@ -152,6 +176,13 @@ public:
     virtual len_t
     HandleFDError(PollableFDPtr, int16_t) override;
 
+    //NonBlockingConnectEventHandler: callbacks for the underlying async TCP connect
+    virtual len_t
+    HandleConnected(DialableNetworkConnectionPtr) override;
+
+    virtual len_t
+    HandleConnectionFailed(DialableNetworkConnectionPtr) override;
+
     class SslNetworkConnectionException: public std::exception
     {
     public:
@@ -198,6 +229,9 @@ CustomeException(Certificate);
     static SSL_CTX *
     CreateSslContext(int minVersion = 0, int maxVersion = 0, tString pem = "");
 
+    static bool
+    EnablePostQuantumGroups(SSL_CTX *ctx);
+
     //PollableFD
     virtual EventHandlerForPollableFdPtr
     GetPollEventHandler() override
@@ -226,6 +260,24 @@ private:
     len_t
     handleFD();
 
+    void
+    beginConnect();
+
+    void
+    startSslHandshake();
+
+    void
+    fireConnected();
+
+    void
+    fireConnectionFailed();
+
+    void
+    connectTimeoutOccured();
+
+    void
+    disarmConnectTimer();
+
     SSL_CTX *
     createCtxIfNotPresent(SSL_CTX *ctx);
 
@@ -247,9 +299,16 @@ private:
     bool                        privateCtx;
     bool                        asyncConnectCompleted;
     SslConnectHandlerPtr        asyncConnectHandler;
+    NonBlockingConnectEventHandlerPtr
+                                nonBlockingConnectHandler;
+    tString                     connectEventTag;
+    SSL_CTX                    *pendingConnectCtx = NULL;
+    tDuration                   connectionTimeout = 5000 * MILLISECOND;
+    common::PollableTaskPtr     connectTimer;
     pinggy::VoidPtr             asyncConnectPtr;
     int                         minTlsVersion;
     int                         maxTlsVersion;
+    bool                        isH2 = false;
 };
 
 DefineMakeSharedPtr(SslNetworkConnection);

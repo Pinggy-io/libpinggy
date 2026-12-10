@@ -57,7 +57,7 @@ RELEASE_ARCHIVE_PATH="$SCRIPTPATH/../../$releaseDir"
 
 SETUP_FILE="/opt/setup-${archArgv}.sh"
 TOOLCHAIN_FILE="/opt/toolchain-${archArgv}.cmake"
-OPENSSL_VERSION=3.3.1
+OPENSSL_VERSION=3.5.5
 
 mkdir -p $BUILD_PATH
 
@@ -80,7 +80,7 @@ if [ "$OPENSSL_ROOT_PATH" == "" ]
 then
 
   OPENSSL_SOURCE_PATH=$BUILD_PATH/$ARCH/openssl-${OPENSSL_VERSION}
-  OPENSSL_ROOT_PATH=$BUILD_PATH/$ARCH/openssl
+  OPENSSL_ROOT_PATH=$BUILD_PATH/$ARCH/openssl-${OPENSSL_VERSION}
 
   if [ ! -f $BUILD_PATH_ALL/openssl-${OPENSSL_VERSION}.tar.gz ]
   then
@@ -136,6 +136,7 @@ try cmake -S . -B $BUILD_PATH/$ARCH/pinggy \
     -DPINGGY_HEADER_RELEASE_DIR="$RELEASE_HEADER_PATH" \
     -DPINGGY_ARCHIVE_RELEASE_DIR="$RELEASE_ARCHIVE_PATH" \
     -DCMAKE_INSTALL_PREFIX="$RELEASE_PATH" \
+    -DLOG_LEVEL=$LOG_LEVEL \
     -DCMAKE_BUILD_TYPE=$buildType
 try cmake --build $BUILD_PATH/$ARCH/pinggy -j --config $buildType
 try cmake --build $BUILD_PATH/$ARCH/pinggy --target distribute

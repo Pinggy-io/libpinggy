@@ -28,8 +28,9 @@ struct FdMetaData : public virtual PollState
     bool                            et;
     bool                            dummyIn;
     bool                            dummyOut;
+    tUint64                         gen;
 
-    FdMetaData(bool in, bool out, bool et): in(in), out(out), et(et), dummyIn(false), dummyOut(false)
+    FdMetaData(bool in, bool out, bool et): in(in), out(out), et(et), dummyIn(false), dummyOut(false), gen(0)
                                     { }
     int
     GetNumOps()                     { return !!in + !!out; }
@@ -126,8 +127,7 @@ void PollControllerLinux::StartPolling()
             if (app_get_errno() == EINTR) {
                 continue;
             }
-            LOGE("kevent|epoll_wait: " << app_get_strerror(app_get_errno()));
-            exit(EXIT_FAILURE);
+            ABORT_WITH_MSG("kevent|epoll_wait: " << app_get_strerror(app_get_errno()));
         }
         if (stopPolling)
             break;
@@ -178,7 +178,9 @@ void PollControllerLinux::RegisterHandler(common::PollEventHandlerPtr handler, b
     }
     Assert(fds.find(fd) == fds.end());
     fds[fd] = handler;
-    socketState[fd] = NewFdMetaDataPtr(false, false, edgeTriggered);
+    auto meta = NewFdMetaDataPtr(false, false, edgeTriggered);
+    meta->gen = ++fdRegSeq;
+    socketState[fd] = meta;
     reinit = true;
 
     enableDisableHandler(fd, PPOLLIN, true);
@@ -194,6 +196,7 @@ void PollControllerLinux::DisableReader(common::PollEventHandlerPtr handler)
     }
     sock_t fd = handler->GetFd();
     enableDisableHandler(fd, PPOLLIN, false);
+    dummyReadPoll.erase(fd);
 }
 
 void PollControllerLinux::EnableReader(common::PollEventHandlerPtr handler)
@@ -206,6 +209,9 @@ void PollControllerLinux::EnableReader(common::PollEventHandlerPtr handler)
     }
     sock_t fd = handler->GetFd();
     enableDisableHandler(fd, PPOLLIN, true);
+    auto it = socketState.find(fd);
+    if (it != socketState.end() && it->second->dummyIn)
+        dummyReadPoll.insert(fd);
 }
 
 void PollControllerLinux::DisableWriter(common::PollEventHandlerPtr handler)

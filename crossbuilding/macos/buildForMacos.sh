@@ -3,7 +3,7 @@
 SCRIPTPATH="$( cd -- "$(dirname "$0")" >/dev/null 2>&1 ; pwd -P )"
 BUILD_PATH_ALL="$SCRIPTPATH/../../build/cross"
 BUILD_PATH="$SCRIPTPATH/../../build/cross/macos"
-OPENSSL_VERSION=3.3.1
+OPENSSL_VERSION=3.5.5
 
 set -x
 
@@ -189,4 +189,18 @@ fi
 if [ "$RELEASE_CLI" == "yes" ]
 then
   try cmake --build $BUILD_PATH/$ARCH/pinggy --target releasecli
+fi
+
+if [ "$PACKAGE_OPENSSL" == "" ]
+then
+  PACKAGE_OPENSSL=yes
+fi
+
+if [ "$PACKAGE_OPENSSL" == "yes" ]
+then
+  PACKAGE_NAME="OpenSSL-${OPENSSL_VERSION}-macos.tgz"
+  pushd "$(dirname $OPENSSL_ROOT_PARENT)"
+  COPYFILE_DISABLE=1 try tar -czf "${PACKAGE_NAME}" "$(basename $OPENSSL_ROOT_PARENT)/"
+  popd
+  echo "OpenSSL package created: $(dirname $OPENSSL_ROOT_PARENT)/${PACKAGE_NAME}"
 fi

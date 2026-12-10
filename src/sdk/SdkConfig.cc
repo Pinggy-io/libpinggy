@@ -94,6 +94,8 @@ SDKConfig::SDKConfig():
     autoReconnect(false),
     maxReconnectAttempts(MAX_RECONNECTION_TRY),
     autoReconnectInterval(5),
+    connectTimeout(30 * SECOND),
+    establishTimeout(30 * SECOND),
     reverseProxy(true),
     xForwardedFor(false),
     httpsOnly(false),
@@ -250,6 +252,8 @@ SDKConfigPtr SDKConfig::clone()
     PLAIN_COPY(autoReconnect);
     PLAIN_COPY(maxReconnectAttempts);
     PLAIN_COPY(autoReconnectInterval);
+    PLAIN_COPY(connectTimeout);
+    PLAIN_COPY(establishTimeout);
     PLAIN_COPY(reverseProxy);
     PLAIN_COPY(xForwardedFor);
     PLAIN_COPY(httpsOnly);
