@@ -107,6 +107,22 @@ endfunction()
 function(SetupSSL)
     find_package(OpenSSL 3.0.3)
     if (OPENSSL_FOUND)
+        if(NOT OPENSSL_VERSION AND OPENSSL_ROOT_DIR)
+            foreach(_pc_dir "${OPENSSL_ROOT_DIR}/lib/pkgconfig" "${OPENSSL_ROOT_DIR}/lib64/pkgconfig")
+                if(EXISTS "${_pc_dir}/openssl.pc")
+                    execute_process(
+                        COMMAND grep "^Version:" "${_pc_dir}/openssl.pc"
+                        OUTPUT_VARIABLE _ssl_pc_ver
+                        OUTPUT_STRIP_TRAILING_WHITESPACE
+                        ERROR_QUIET
+                    )
+                    if(_ssl_pc_ver)
+                        string(REGEX REPLACE "Version: *([0-9.]+).*" "\\1" OPENSSL_VERSION "${_ssl_pc_ver}")
+                        break()
+                    endif()
+                endif()
+            endforeach()
+        endif()
         if(OPENSSL_VERSION VERSION_LESS "3.5.5")
             message(FATAL_ERROR "OpenSSL 3.5.5 or later is required to compile libpinggy (found ${OPENSSL_VERSION})")
         endif()
