@@ -26,6 +26,9 @@
  * A watchdog thread enforces the time limits, because a call into
  * libpinggy can block for longer than the timeout it is given, or hang.
  *
+ * On Windows the program starts Winsock itself: libpinggy expects the
+ * application to do it, as Node.js and Python do before they load it.
+ *
  * Usage: connect_smoke [-s server:port] [-t seconds] [-l log_file]
  *
  * Exit codes:
@@ -33,7 +36,7 @@
  *   10  the tunnel failed or disconnected before it was established
  *   11  the tunnel was not established within the time limit
  *   12  the stop failed, or the tunnel did not close within STOP_LIMIT_SECONDS
- *   13  the watchdog thread could not start
+ *   13  the watchdog thread or Winsock could not start
  *   64  bad arguments
  * They start at 10 so they differ from the codes of a crash: a signal, an
  * NTSTATUS code such as 0xC0000005, or 3 from abort() on Windows.
@@ -52,6 +55,7 @@
 #include <time.h>
 
 #ifdef _WIN32
+#include <winsock2.h>
 #include <windows.h>
 #else
 #include <pthread.h>
@@ -69,7 +73,7 @@
 #define EXIT_FAILED             10
 #define EXIT_TIMED_OUT          11
 #define EXIT_STOP_FAILED        12
-#define EXIT_NO_WATCHDOG        13
+#define EXIT_SETUP_FAILED       13
 #define EXIT_USAGE              64
 
 #ifdef _WIN32
@@ -187,6 +191,18 @@ start_watchdog(void)
         return 0;
     }
     pthread_detach(thread);
+    return 1;
+#endif
+}
+
+static int
+start_winsock(void)
+{
+#ifdef _WIN32
+    WSADATA wsa_data;
+
+    return WSAStartup(MAKEWORD(2, 2), &wsa_data) == 0;
+#else
     return 1;
 #endif
 }
@@ -360,7 +376,11 @@ main(int argc, char *argv[])
     connect_limit_seconds = options.timeout_seconds;
     if (!start_watchdog()) {
         log_line("the watchdog thread could not start");
-        return EXIT_NO_WATCHDOG;
+        return EXIT_SETUP_FAILED;
+    }
+    if (!start_winsock()) {
+        log_line("WSAStartup failed");
+        return EXIT_SETUP_FAILED;
     }
 
     pinggy_version(sizeof(version), version);

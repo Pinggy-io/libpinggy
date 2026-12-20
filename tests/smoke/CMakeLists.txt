@@ -34,6 +34,7 @@ set_target_properties(connect_smoke PROPERTIES
 )
 
 if(WIN32)
+    target_link_libraries(connect_smoke PRIVATE ws2_32)
     # Windows loads pinggy.dll from the program's folder.
     add_custom_command(TARGET connect_smoke POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${PINGGY_LIB_DIR}/pinggy.dll $<TARGET_FILE_DIR:connect_smoke>
