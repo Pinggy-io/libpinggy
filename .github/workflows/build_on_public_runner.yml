@@ -122,3 +122,92 @@ jobs:
       with:
         name: releases-macos
         path: releases
+
+  # The smoke tests open 1 tunnel to a.pinggy.io with the built archive that
+  # the SDKs download, on a machine of the archive's own CPU. The x86_64 jobs
+  # show whether a failure is particular to aarch64.
+  smoke-test-windows:
+    needs: build-windows
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: aarch64
+            runner: windows-11-arm
+          - architecture: x86_64
+            runner: windows-2022
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+
+    - name: Download build artifact
+      uses: actions/download-artifact@v4
+      with:
+        name: releases-windows-${{ matrix.architecture }}
+        path: releases
+
+    - name: Run connect smoke test
+      run: |
+        $archive = Get-ChildItem releases -Filter 'libpinggy-*-windows-${{ matrix.architecture }}-MT.zip' |
+            Where-Object Name -notmatch '-ssl-' | Select-Object -First 1
+        if (-not $archive) {
+          throw 'No MT archive in the build artifact'
+        }
+        tests\smoke\runSmokeTest.ps1 -Archive $archive.FullName
+
+  smoke-test-linux:
+    needs: build-on-linux
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: aarch64
+            runner: ubuntu-24.04-arm
+          - architecture: x86_64
+            runner: ubuntu-24.04
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+
+    - name: Download build artifact
+      uses: actions/download-artifact@v4
+      with:
+        name: releases-linux
+        path: releases
+
+    - name: Install gdb
+      run: sudo apt-get update && sudo apt-get install -y gdb
+
+    # The archive without OpenSSL, which uses the system OpenSSL 3.
+    - name: Run connect smoke test
+      run: |
+        archive=$(find releases -maxdepth 1 -name 'libpinggy-*-linux-${{ matrix.architecture }}.tgz' ! -name '*-ssl-*')
+        bash tests/smoke/runSmokeTest.sh "$archive"
+
+  smoke-test-macos:
+    needs: build-on-macos
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, macos-15-intel]
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+
+    - name: Download build artifact
+      uses: actions/download-artifact@v4
+      with:
+        name: releases-macos
+        path: releases
+
+    - name: Run connect smoke test
+      run: bash tests/smoke/runSmokeTest.sh releases/libpinggy-*-ssl-macos-universal.tgz
