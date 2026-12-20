@@ -2,6 +2,7 @@
 
 set CURDIR=%cd%
 set PROJECT_ROOT=%USERPROFILE%\pinggy
+if not exist "%PROJECT_ROOT%" mkdir "%PROJECT_ROOT%"
 cd "%PROJECT_ROOT%"
 
 REM Set the OpenSSL version and download URL

@@ -39,7 +39,16 @@ if "%VCRUNTIME%"=="MT" (
     exit /b 1
 )
 
-call "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvarsall.bat" %VAR_TYPE%
+@REM Visual Studio 2022 17.13 (MSVC 19.43) miscompiles OpenSSL for ARM64: with
+@REM /Gs0 some functions call __chkstk before they save the return address.
+set VS_PATH=
+for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -version 17.14 -property installationPath`) do set "VS_PATH=%%i"
+if "%VS_PATH%"=="" (
+    echo Visual Studio 2022 17.14 or newer is required
+    exit /b 1
+)
+
+call "%VS_PATH%\VC\Auxiliary\Build\vcvarsall.bat" %VAR_TYPE%
 
 
 if errorlevel 1 (
