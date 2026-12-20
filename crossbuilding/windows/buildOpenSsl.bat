@@ -3,7 +3,7 @@
 set CURDIR=%cd%
 set PROJECT_ROOT=%USERPROFILE%\pinggy
 if not exist "%PROJECT_ROOT%" mkdir "%PROJECT_ROOT%"
-cd "%PROJECT_ROOT%"
+cd /d "%PROJECT_ROOT%"
 
 REM Set the OpenSSL version and download URL
 set OPENSSL_VERSION=3.5.5
@@ -57,7 +57,7 @@ if "%NATIVE_ARCHES%"=="" (
 for %%i in (%NATIVE_ARCHES%) do (
     for %%j in (%NATIVE_RUNTIMES%) do (
 
-        cd "%PROJECT_ROOT%"
+        cd /d "%PROJECT_ROOT%"
 
         rmdir /s /q "%OPENSSL_SOURCE_DIR%"
         if not exist "%OPENSSL_SOURCE_DIR%" mkdir "%OPENSSL_SOURCE_DIR%"
@@ -92,5 +92,5 @@ powershell -NoProfile -Command "& { Set-Location '%HOMEDRIVE%\'; Compress-Archiv
 
 :end
 
-cd "%CURDIR%"
+cd /d "%CURDIR%"
 exit /b 0

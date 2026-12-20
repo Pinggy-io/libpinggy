@@ -56,7 +56,7 @@ if errorlevel 1 (
     exit /b 1
 )
 @echo on
-cd %OPENSSL_SOURCE_DIR%
+cd /d "%OPENSSL_SOURCE_DIR%"
 
 set RELEASE_DIR=%HOMEDRIVE%\OpenSSL\%ARCH%\%VCRUNTIME%
 
