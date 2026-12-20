@@ -80,7 +80,7 @@ for %%i in (%NATIVE_ARCHES%) do (
 for %%i in (%NATIVE_ARCHES%) do (
     if exist "%CURDIR%\OpenSSL-%OPENSSL_VERSION%-windows-%%i.zip" del /f "%CURDIR%\OpenSSL-%OPENSSL_VERSION%-windows-%%i.zip"
     echo Packaging OpenSSL for %%i ...
-    powershell -NoProfile -Command "& { New-Item -ItemType Directory -Force -Path '$env:TEMP\OpenSSL\%%i' | Out-Null; Copy-Item '%HOMEDRIVE%\OpenSSL\%%i\*' '$env:TEMP\OpenSSL\%%i\' -Recurse -Force; Compress-Archive -Path '$env:TEMP\OpenSSL' -DestinationPath '%CURDIR%\OpenSSL-%OPENSSL_VERSION%-windows-%%i.zip' -Force; Remove-Item '$env:TEMP\OpenSSL' -Recurse -Force }"
+    powershell -NoProfile -Command "& { New-Item -ItemType Directory -Force -Path '%TEMP%\OpenSSL\%%i' | Out-Null; Copy-Item '%HOMEDRIVE%\OpenSSL\%%i\*' '%TEMP%\OpenSSL\%%i\' -Recurse -Force; Compress-Archive -Path '%TEMP%\OpenSSL' -DestinationPath '%CURDIR%\OpenSSL-%OPENSSL_VERSION%-windows-%%i.zip' -Force; Remove-Item '%TEMP%\OpenSSL' -Recurse -Force }"
     if errorlevel 1 (
         echo Failed to package OpenSSL for %%i
         exit /b 1

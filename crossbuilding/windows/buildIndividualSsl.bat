@@ -48,7 +48,13 @@ if "%VS_PATH%"=="" (
     exit /b 1
 )
 
-call "%VS_PATH%\VC\Auxiliary\Build\vcvarsall.bat" %VAR_TYPE%
+@REM The SDK that buildForSingleArch.bat builds libpinggy with. Newer SDKs have
+@REM no ARM32 libraries.
+if "%WINDOWS_SDK_VERSION%"=="" (
+    set WINDOWS_SDK_VERSION=10.0.19041.0
+)
+
+call "%VS_PATH%\VC\Auxiliary\Build\vcvarsall.bat" %VAR_TYPE% %WINDOWS_SDK_VERSION%
 
 
 if errorlevel 1 (
